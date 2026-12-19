@@ -1,0 +1,123 @@
+# Live exchanges: read-only public market data.
+node_id = "dev-1"
+
+[server]
+public_addr = "127.0.0.1:8090"
+ops_addr = "127.0.0.1:9090"
+allowed_origins = ["http://localhost:5173"]
+max_streams = 25000
+max_streams_per_user = 5
+ready_after = "60s"
+drain_deadline = "10s"
+reconnect_spread = "5s"
+
+# Development default. Use { mode = "jwt", secret_env = "market_JWT_SECRET" } elsewhere.
+[auth]
+mode = "disabled"
+
+[freshness]
+evaluation_interval = "1s"
+deviation_alert_percent = 3.0
+
+[delivery]
+conflation_interval = "500ms"
+heartbeat_interval = "5s"
+write_timeout = "10s"
+lag_capacity = 16
+
+# Summary messages were observed up to 6.0 s apart on a healthy feed, so 5 s would
+# raise false alarms. 8 s still shows silence within the 10 s target.
+[[exchange]]
+id = "indodax"
+name = "Indodax"
+protocol = "indodax"
+ws_url = "wss://ws3.indodax.com/ws/"
+rest_url = "https://indodax.com"
+# Published static token of the public feed, not a secret.
+ws_token = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJleHAiOjE5NDY2MTg0MTV9.UR1lBM6Eqh0yWz-PVirw1uPCxe60FdchR8eNVdsskeo"
+liveness_window = "8s"
+unavailable_after = "30s"
+connection_lifetime = "23h"
+reconcile_interval = "30s"
+symbols_interval = "1h"
+backoff_cap = "15s"
+rest_per_minute = 60
+connects_per_5min = 30
+
+[[exchange.market]]
+base = "BTC"
+quote = "IDR"
+symbol = "btcidr"
+
+[[exchange.market]]
+base = "BTC"
+quote = "USDT"
+symbol = "btcusdt"
+
+[[exchange.market]]
+base = "USDT"
+quote = "IDR"
+symbol = "usdtidr"
+
+[[exchange]]
+id = "binance"
+name = "Binance"
+protocol = "binance"
+ws_url = "wss://data-stream.binance.vision"
+rest_url = "https://data-api.binance.vision"
+liveness_window = "5s"
+unavailable_after = "30s"
+connection_lifetime = "23h"
+reconcile_interval = "30s"
+symbols_interval = "1h"
+backoff_cap = "15s"
+rest_per_minute = 60
+connects_per_5min = 60
+
+[[exchange.market]]
+base = "BTC"
+quote = "IDR"
+symbol = "BTCIDR"
+
+[[exchange.market]]
+base = "BTC"
+quote = "USDT"
+symbol = "BTCUSDT"
+
+[[exchange.market]]
+base = "USDT"
+quote = "IDR"
+symbol = "USDTIDR"
+
+[[exchange]]
+id = "tokocrypto"
+name = "Tokocrypto"
+protocol = "tokocrypto"
+# Tokocrypto republishes Binance's trades for these markets, so both count as
+# one source in the USDT/IDR reference rate.
+price_source = "binance"
+ws_url = "wss://stream-cloud.tokocrypto.site"
+rest_url = "https://www.tokocrypto.site"
+liveness_window = "5s"
+unavailable_after = "30s"
+connection_lifetime = "23h"
+reconcile_interval = "30s"
+symbols_interval = "1h"
+backoff_cap = "15s"
+rest_per_minute = 60
+connects_per_5min = 60
+
+[[exchange.market]]
+base = "BTC"
+quote = "IDR"
+symbol = "BTCIDR"
+
+[[exchange.market]]
+base = "BTC"
+quote = "USDT"
+symbol = "BTCUSDT"
+
+[[exchange.market]]
+base = "USDT"
+quote = "IDR"
+symbol = "USDTIDR"
