@@ -1,0 +1,43 @@
+global:
+  scrape_interval: 10s
+  scrape_timeout: 5s
+  evaluation_interval: 10s
+
+rule_files:
+  - alerts.yml
+
+scrape_configs:
+  # The private port, through the machine that runs Docker. Docker Desktop passes this on to
+  # 127.0.0.1. On a Linux server, use service:9090 (and service:8080 below) instead.
+  - job_name: market-data
+    static_configs:
+      - targets: ["host.docker.internal:9090"]
+        labels: { instance: market-data }
+
+  - job_name: customer-view
+    metrics_path: /probe
+    params:
+      module: [market_page]
+    static_configs:
+      - targets:
+          - http://host.docker.internal:8080/
+          - http://host.docker.internal:8080/v1/markets
+    relabel_configs:
+      - { source_labels: [__address__], target_label: __param_target }
+      - { source_labels: [__address__], regex: "https?://[^/]+(/.*)", target_label: instance }
+      - { target_label: __address__, replacement: "blackbox:9115" }
+
+  - job_name: database
+    static_configs:
+      - targets: ["postgres-exporter:9187"]
+        labels: { instance: history }
+
+  - job_name: host
+    static_configs:
+      - targets: ["node-exporter:9100"]
+        labels: { instance: docker-host }
+
+  - job_name: prometheus
+    static_configs:
+      - targets: ["127.0.0.1:9090"]
+        labels: { instance: prometheus }

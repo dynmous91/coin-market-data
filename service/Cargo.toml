@@ -1,0 +1,61 @@
+[package]
+name = "market-data"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1.0.105"
+axum = "0.8.9"
+bytes = "1.12.2"
+chrono = { version = "0.4.46", features = ["serde"] }
+futures-util = "0.3.34"
+metrics = "0.25.1"
+metrics-exporter-prometheus = { version = "0.19.0", default-features = false }
+rand = "0.10.5"
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "gzip", "query", "rustls-no-provider"] }
+rust_decimal = { version = "1.43.0", features = ["serde-str"] }
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["arbitrary_precision"] }
+socket2 = "0.6.7"
+sqlx = { version = "0.8.6", default-features = false, features = ["runtime-tokio", "tls-rustls-ring", "postgres", "chrono", "rust_decimal", "migrate", "macros"] }
+thiserror = "2.0.21"
+tokio = { version = "1.54.2", features = ["full"] }
+tokio-tungstenite = { version = "0.30.0", features = ["rustls-tls-webpki-roots"] }
+tokio-util = { version = "0.7.20", features = ["rt"] }
+toml = "1.2.3"
+tower-http = { version = "0.7.1", features = ["fs", "set-header"] }
+tracing = "0.1.45"
+tracing-appender = "0.2.5"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter", "json"] }
+utoipa = { version = "6.0.0", features = ["axum_extras", "chrono"] }
+utoipa-axum = "0.3.0"
+utoipa-swagger-ui = { version = "10.0.2", default-features = false, features = ["axum", "vendored"] }
+
+[dev-dependencies]
+axum = { version = "0.8.9", features = ["ws"] }
+jsonschema = { version = "0.66.1", default-features = false, features = ["arbitrary-precision"] }
+tempfile = "3.27.0"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+# AC-07 runs on its own: cargo test --release --test load
+[[test]]
+name = "load"
+path = "tests/load/main.rs"
+harness = false
+test = false
+
+# The environment for the browser tests in ../qa: cargo test --test e2e
+[[test]]
+name = "e2e"
+path = "tests/e2e/main.rs"
+harness = false
+test = false
+
+# PT-02: bounded overload experiment; opt in explicitly.
+[[test]]
+name = "stress"
+path = "tests/stress.rs"
+test = false

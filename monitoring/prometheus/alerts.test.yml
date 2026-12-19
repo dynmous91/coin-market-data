@@ -1,0 +1,73 @@
+# Proves that each alert fires when it should and stays quiet before that. Run with:
+#   docker run --rm -v "$PWD/monitoring/prometheus:/p:ro" --entrypoint promtool prom/prometheus:v3.16.0 test rules /p/alerts.test.yml
+rule_files: [alerts.yml]
+evaluation_interval: 10s
+
+tests:
+  - name: a healthy service raises nothing
+    interval: 10s
+    input_series:
+      - { series: 'probe_success{job="customer-view",instance="/"}', values: "1x400" }
+      - { series: 'quotation_current{exchange="binance",pair="BTC/IDR"}', values: "1x400" }
+      - { series: 'quotation_current{exchange="indodax",pair="BTC/IDR"}', values: "1x400" }
+      - { series: 'publish_delay_seconds_bucket{le="0.5"}', values: "0+10x400" }
+      - { series: 'publish_delay_seconds_bucket{le="+Inf"}', values: "0+10x400" }
+      - { series: 'feed_reconnects_total{exchange="indodax"}', values: "0x200 1x200" }
+      - { series: 'shared_market_trades_total{pair="BTC/IDR",result="match"}', values: "0+1x400" }
+      - { series: 'recording_delay_seconds{exchange="indodax",pair="BTC/IDR"}', values: "5x400" }
+      - { series: 'history_last_write_timestamp_seconds', values: "0+10x400" }
+      - { series: 'recording_open_gaps{exchange="indodax",pair="BTC/IDR"}', values: "1x300 0x100" }
+      - { series: 'pg_up', values: "1x400" }
+      - { series: 'node_filesystem_avail_bytes{fstype="ext4",mountpoint="/"}', values: "50x400" }
+      - { series: 'node_filesystem_size_bytes{fstype="ext4",mountpoint="/"}', values: "100x400" }
+      - { series: 'node_timex_offset_seconds', values: "0.01x400" }
+      - { series: 'up{job="market-data"}', values: "1x400" }
+    promql_expr_test:
+      - { expr: 'count(ALERTS{alertstate="firing"}) or vector(0)', eval_time: 45m, exp_samples: [{ labels: "{}", value: 0 }] }
+      - { expr: 'count(ALERTS{alertstate="firing"}) or vector(0)', eval_time: 65m, exp_samples: [{ labels: "{}", value: 0 }] }
+
+  - name: everything fails, and each alert waits as long as the design says
+    interval: 10s
+    input_series:
+      - { series: 'probe_success{job="customer-view",instance="/"}', values: "1x400" }
+      - { series: 'probe_success{job="customer-view",instance="/v1/markets"}', values: "0x400" }
+      - { series: 'quotation_current{exchange="binance",pair="BTC/IDR"}', values: "0x400" }
+      - { series: 'publish_delay_seconds_bucket{le="1"}', values: "0+9x400" }
+      - { series: 'publish_delay_seconds_bucket{le="2"}', values: "0+10x400" }
+      - { series: 'publish_delay_seconds_bucket{le="+Inf"}', values: "0+10x400" }
+      - { series: 'feed_reconnects_total{exchange="binance"}', values: "0+1x400" }
+      - { series: 'shared_market_trades_total{pair="BTC/IDR",result="mismatch"}', values: "0+1x400" }
+      - { series: 'history_last_write_timestamp_seconds', values: "0x400" }
+      - { series: 'recording_open_gaps{exchange="indodax",pair="BTC/IDR"}', values: "1x400" }
+      - { series: 'pg_up', values: "0x400" }
+      - { series: 'node_filesystem_avail_bytes{fstype="ext4",mountpoint="/"}', values: "10x400" }
+      - { series: 'node_filesystem_size_bytes{fstype="ext4",mountpoint="/"}', values: "100x400" }
+      - { series: 'node_timex_offset_seconds', values: "-0.3x400" }
+      - { series: 'up{job="database"}', values: "0x400" }
+    promql_expr_test:
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 20s
+        exp_samples: []
+      - expr: count by (alertname) (ALERTS{alertstate="firing",alertname=~"AllExchangesNotLive|ExchangeNotLive|ServiceUnreachable"})
+        eval_time: 1m
+        exp_samples:
+          - { labels: '{alertname="AllExchangesNotLive"}', value: 1 }
+          - { labels: '{alertname="ServiceUnreachable"}', value: 1 }
+      - expr: count by (alertname) (ALERTS{alertstate="firing",alertname="GapNotRepaired"})
+        eval_time: 59m
+        exp_samples: []
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 61m
+        exp_samples:
+          - { labels: '{alertname="ServiceUnreachable"}', value: 1 }
+          - { labels: '{alertname="AllExchangesNotLive"}', value: 1 }
+          - { labels: '{alertname="ExchangeNotLive"}', value: 1 }
+          - { labels: '{alertname="PricesDeliveredLate"}', value: 1 }
+          - { labels: '{alertname="ExchangeReconnectsOften"}', value: 1 }
+          - { labels: '{alertname="SharedMarketDiffers"}', value: 1 }
+          - { labels: '{alertname="RecordingDelayed"}', value: 1 }
+          - { labels: '{alertname="GapNotRepaired"}', value: 1 }
+          - { labels: '{alertname="DatabaseDown"}', value: 1 }
+          - { labels: '{alertname="DiskNearlyFull"}', value: 1 }
+          - { labels: '{alertname="ClockWrong"}', value: 1 }
+          - { labels: '{alertname="MeasurementMissing"}', value: 1 }

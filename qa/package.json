@@ -1,0 +1,30 @@
+{
+  "name": "market-qa",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "test": "node run.mjs",
+    "ui": "node run.mjs --ui",
+    "report": "node run.mjs --report",
+    "report:generate": "node run.mjs --generate-report",
+    "retest:clock": "node retest-clock.mjs",
+    "stress": "node stress.mjs",
+    "stress:report": "allure open report-stress --host 127.0.0.1"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "@playwright/test": "1.62.0",
+    "@types/node": "^22.18.0",
+    "allure": "3.34.1",
+    "allure-js-commons": "3.16.0",
+    "allure-playwright": "3.16.0",
+    "typescript": "^7.1.2"
+  },
+  "overrides": {
+    "playwright-core": "1.62.0"
+  }
+}

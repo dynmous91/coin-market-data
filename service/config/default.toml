@@ -1,0 +1,86 @@
+# Addresses, pairs, liquidity groups and time limits. Database addresses are
+# secrets and come from the environment; see ../.env.example.
+
+[server]
+public_addr = "127.0.0.1:8080"
+# Health, metrics and operator status. Never expose this port publicly.
+private_addr = "127.0.0.1:9090"
+# Built interface to serve. Leave unset when a proxy serves it.
+static_dir = "../web/dist"
+# Read the client address from X-Forwarded-For. Only enable behind a proxy that sets it.
+trust_forwarded_for = false
+max_streams = 1200
+# Generous, because mobile customers share addresses.
+max_streams_per_address = 100
+slow_viewer_timeout_ms = 10000
+
+[market]
+publish_interval_ms = 500
+heartbeat_interval_ms = 3000
+unavailable_after_ms = 30000
+max_trade_age_ms = 60000
+max_rate_age_ms = 300000
+
+[feeds]
+connect_timeout_ms = 5000
+ping_interval_ms = 3000
+silence_timeout_ms = 7000
+audit_after_quiet_ms = 4000
+audit_grace_ms = 2000
+rest_timeout_ms = 2000
+reconnect_max_ms = 10000
+# A move larger than this is confirmed by REST before it is shown.
+max_price_jump_percent = 10
+
+# Recording starts only when RECORDER_DATABASE_URL is set.
+[recording]
+queue_dir = "data/queue"
+# About seven days at the estimated 35 MB a day.
+queue_max_bytes = 262144000
+close_after_ms = 2000
+repair_interval_ms = 5000
+
+[history]
+max_connections = 10
+query_timeout_ms = 2000
+requests_per_second = 5
+burst = 20
+
+# `id` is the permanent database key of a quotation. Never reuse or change one.
+
+[[exchanges]]
+id = "indodax"
+protocol = "indodax"
+ws_url = "wss://ws3.indodax.com/ws/"
+rest_url = "https://indodax.com"
+# Public token printed in the Indodax documentation. It is not a secret.
+token = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJleHAiOjE5NDY2MTg0MTV9.UR1lBM6Eqh0yWz-PVirw1uPCxe60FdchR8eNVdsskeo"
+pairs = [
+  { id = 1, base = "BTC", quote = "IDR", symbol = "btcidr", liquidity_group = "indodax" },
+  { id = 2, base = "BTC", quote = "USDT", symbol = "btcusdt", liquidity_group = "indodax" },
+  { id = 3, base = "USDT", quote = "IDR", symbol = "usdtidr", liquidity_group = "indodax" },
+]
+
+[[exchanges]]
+id = "binance"
+protocol = "binance"
+ws_url = "wss://stream.binance.com:9443/stream"
+rest_url = "https://api.binance.com"
+rotate_after_ms = 82800000 # 23 hours; the exchange disconnects at 24
+pairs = [
+  { id = 4, base = "BTC", quote = "IDR", symbol = "btcidr", liquidity_group = "binance-shared" },
+  { id = 5, base = "BTC", quote = "USDT", symbol = "btcusdt", liquidity_group = "binance-shared" },
+  { id = 6, base = "USDT", quote = "IDR", symbol = "usdtidr", liquidity_group = "binance-shared" },
+]
+
+[[exchanges]]
+id = "tokocrypto"
+protocol = "binance"
+ws_url = "wss://stream-cloud.tokocrypto.site/stream"
+rest_url = "https://www.tokocrypto.site"
+rotate_after_ms = 82800000
+pairs = [
+  { id = 7, base = "BTC", quote = "IDR", symbol = "btcidr", liquidity_group = "binance-shared" },
+  { id = 8, base = "BTC", quote = "USDT", symbol = "btcusdt", liquidity_group = "binance-shared" },
+  { id = 9, base = "USDT", quote = "IDR", symbol = "usdtidr", liquidity_group = "binance-shared" },
+]

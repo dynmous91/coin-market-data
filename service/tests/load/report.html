@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Load test: 1,000 viewers</title>
+<style>
+:root { color-scheme: light dark; --page: light-dark(#f4f5f7, #0f1113); --surface: light-dark(#fff, #181a1c);
+  --text: light-dark(#16181b, #eceef0); --muted: light-dark(#5b6168, #9aa1a9); --grid: light-dark(#e3e5e8, #2b2e31);
+  --line: light-dark(#2a78d6, #3987e5); --good: light-dark(#087a08, #3fb950); --bad: light-dark(#c62828, #ff7b72); }
+* { box-sizing: border-box; }
+body { margin: 0; padding: 24px 16px; background: var(--page); color: var(--text); font: 15px/1.45 system-ui, sans-serif; }
+main { max-width: 960px; margin: auto; display: grid; gap: 16px; }
+h1 { margin: 0; font-size: 24px; } h2 { margin: 0 0 8px; font-size: 16px; }
+p { margin: 4px 0 0; color: var(--muted); }
+section { background: var(--surface); border: 1px solid var(--grid); border-radius: 10px; padding: 16px; overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; } th, td { text-align: left; padding: 7px 12px 7px 0; border-top: 1px solid var(--grid); vertical-align: top; }
+th { color: var(--muted); font-weight: 500; border-top: 0; }
+.passed { color: var(--good); } .failed { color: var(--bad); } .passed, .failed { font-weight: 600; white-space: nowrap; }
+.charts { display: grid; gap: 16px; } .plot { position: relative; } svg { display: block; width: 100%; height: 180px; }
+text { fill: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.tip { position: absolute; top: 0; pointer-events: none; background: var(--surface); border: 1px solid var(--grid); border-radius: 6px; padding: 4px 8px; white-space: nowrap; font-size: 13px; }
+</style>
+<main>
+  <header><h1 id="title"></h1><p id="about"></p></header>
+  <section id="checks" hidden><h2>Checks</h2><table><thead><tr><th>Check<th>Target<th>Result<th></thead><tbody></tbody></table></section>
+  <div class="charts" id="charts"></div>
+  <section id="facts" hidden><h2>Measurements</h2><table><tbody></tbody></table></section>
+</main>
+<script type="application/json" id="results">__RESULTS__</script>
+<script>
+const data = JSON.parse(document.getElementById('results').textContent);
+const running = data.state === 'running';
+const last = data.samples.at(-1);
+const cell = (text, name) => Object.assign(document.createElement('td'), { textContent: text, className: name ?? '' });
+const row = (...cells) => { const tr = document.createElement('tr'); tr.append(...cells); return tr; };
+document.getElementById('title').textContent = running
+  ? `Load test running: ${((last?.at ?? 0) / 60).toFixed(1)} of ${data.minutes} min`
+  : `Load test ${data.state}`;
+document.getElementById('about').textContent = `1,000 viewers, 50 of them slow. ${Math.round(data.trades_per_second).toLocaleString('en')} trades a second, five times the observed peak of ${data.observed_peak.toLocaleString('en')}. Started ${new Date(data.started_at).toLocaleString('en-GB')} on ${data.machine}.`;
+for (const c of data.checks) document.querySelector('#checks tbody').append(row(cell(c.name), cell(c.target), cell(c.result), cell(c.passed ? '✓ Passed' : '✕ Failed', c.passed ? 'passed' : 'failed')));
+for (const [name, value] of data.facts) document.querySelector('#facts tbody').append(row(cell(name), cell(value)));
+document.getElementById('checks').hidden = !data.checks.length;
+document.getElementById('facts').hidden = !data.facts.length;
+
+const svg = (tag, attributes, text) => {
+  const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [k, v] of Object.entries(attributes)) node.setAttribute(k, v);
+  if (text !== undefined) node.textContent = text;
+  return node;
+};
+function chart(title, key, unit, target) {
+  const section = document.createElement('section');
+  const plot = Object.assign(document.createElement('div'), { className: 'plot' });
+  section.append(Object.assign(document.createElement('h2'), { textContent: title }), plot);
+  document.getElementById('charts').append(section);
+  const width = plot.clientWidth, height = 180, left = 48, right = width - 12, bottom = height - 24, top = 14;
+  const highest = Math.max(target, ...data.samples.map((s) => s[key])) * 1.08;
+  const end = Math.max(last.at, 1);
+  const x = (at) => left + (at / end) * (right - left), y = (v) => bottom - (v / highest) * (bottom - top);
+  const root = svg('svg', { role: 'img', 'aria-label': `${title}, latest ${Math.round(last[key])} ${unit}` });
+  for (const v of [0, target / 2, target]) {
+    root.append(svg('line', { x1: left, x2: right, y1: y(v), y2: y(v), stroke: v === target ? 'var(--muted)' : 'var(--grid)', 'stroke-dasharray': v === target ? '4 4' : 'none' }),
+      svg('text', { x: left - 8, y: y(v) + 4, 'text-anchor': 'end' }, v));
+  }
+  root.append(svg('text', { x: right, y: y(target) - 5, 'text-anchor': 'end' }, `Target ${target} ${unit}`),
+    svg('text', { x: left, y: height - 6 }, '0 min'), svg('text', { x: right, y: height - 6, 'text-anchor': 'end' }, `${(end / 60).toFixed(1)} min`),
+    svg('path', { d: data.samples.map((s, i) => `${i ? 'L' : 'M'}${x(s.at)},${y(s[key])}`).join(''), fill: 'none', stroke: 'var(--line)', 'stroke-width': 2, 'stroke-linejoin': 'round' }));
+  const cross = svg('line', { y1: top, y2: bottom, stroke: 'var(--muted)', visibility: 'hidden' });
+  root.append(cross);
+  const tip = Object.assign(document.createElement('div'), { className: 'tip', hidden: true });
+  plot.append(root, tip);
+  plot.onpointermove = (e) => {
+    const at = e.clientX - plot.getBoundingClientRect().left;
+    const s = data.samples.reduce((a, b) => (Math.abs(x(b.at) - at) < Math.abs(x(a.at) - at) ? b : a));
+    for (const k of ['x1', 'x2']) cross.setAttribute(k, x(s.at));
+    cross.setAttribute('visibility', 'visible');
+    tip.hidden = false;
+    tip.textContent = `${(s.at / 60).toFixed(1)} min: ${Math.round(s[key])} ${unit}`;
+    tip.style.left = `${Math.min(x(s.at) + 8, width - tip.offsetWidth)}px`;
+  };
+  plot.onpointerleave = () => { tip.hidden = true; cross.setAttribute('visibility', 'hidden'); };
+}
+if (last) {
+  chart('Delivery time, 95% of price changes', 'p95', 'ms', 1000);
+  chart('Memory used by the service', 'memory_mb', 'MB', 256);
+  chart('Processor use, percent of one core', 'cpu_percent', '%', 50);
+}
+if (running) setTimeout(() => location.reload(), 5000);
+</script>
+</html>

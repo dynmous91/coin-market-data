@@ -1,0 +1,99 @@
+# The conditions from docs/DESIGN.md#observability. docs/OPERATIONS.md#alerts says what to do.
+# Not here: "backup overdue", because backups do not exist yet (AC-16).
+groups:
+  - name: customers
+    rules:
+      - alert: ServiceUnreachable
+        expr: min(probe_success{job="customer-view"}) == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: Customers cannot open the page or its prices
+          action: Restart the service, or roll back with "sh scripts/deploy.sh rollback"
+      - alert: AllExchangesNotLive
+        expr: max(quotation_current) == 0
+        for: 30s
+        labels: { severity: critical }
+        annotations:
+          summary: No exchange has a live price
+          action: Check our own network first
+      - alert: ExchangeNotLive
+        expr: max by (exchange) (quotation_current) == 0
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.exchange }} has had no live price for 2 minutes"
+          action: Check the exchange's status page and our network path
+      - alert: PricesDeliveredLate
+        expr: histogram_quantile(0.95, sum by (le) (rate(publish_delay_seconds_bucket[5m]))) > 1
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "5% of updates take longer than {{ $value | humanizeDuration }}; the target is 1 s"
+          action: Check viewers, processor and bandwidth
+
+  - name: exchanges
+    rules:
+      - alert: ExchangeReconnectsOften
+        expr: sum by (exchange) (increase(feed_reconnects_total[10m])) > 5
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.exchange }} reconnected {{ $value | humanize }} times in 10 minutes"
+          action: Read the causes in the feed.disconnected log lines
+      - alert: SharedMarketDiffers
+        expr: sum by (pair) (increase(shared_market_trades_total{result="mismatch"}[2m])) > 0
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Binance and Tokocrypto disagree about {{ $labels.pair }} trades"
+          action: Product reviews whether they still share a market
+
+  - name: history
+    rules:
+      # The delay is read from the database, so it stands still while the database is away. The
+      # time of the last write does not.
+      - alert: RecordingDelayed
+        expr: max(recording_delay_seconds) > 300 or time() - max(history_last_write_timestamp_seconds) > 300
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: "Prices have not been stored for {{ $value | humanizeDuration }}"
+          action: Check the database and the disk queue. Indodax detail is lost after about 45 minutes without collecting
+      - alert: GapNotRepaired
+        expr: sum by (exchange, pair) (recording_open_gaps) > 0
+        for: 1h
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.exchange }} {{ $labels.pair }} has had a gap in its history for an hour"
+          action: Check the exchange's history API and the recording.gap.repair_failed log lines
+      - alert: DatabaseDown
+        expr: pg_up == 0
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: The history database does not answer
+          action: Start it. Prices wait in the disk queue for about seven days
+
+  - name: machine
+    rules:
+      - alert: DiskNearlyFull
+        expr: min(node_filesystem_avail_bytes{fstype=~"ext4|xfs|btrfs"} / node_filesystem_size_bytes) < 0.2
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Only {{ $value | humanizePercentage }} of the disk that holds the database is free"
+          action: Extend the storage
+      - alert: ClockWrong
+        expr: abs(node_timex_offset_seconds) > 0.25
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "The clock is off by {{ $value | humanizeDuration }}"
+          action: Fix time synchronisation
+      - alert: MeasurementMissing
+        expr: up == 0
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.job }} is not being measured, so its alerts cannot fire"
+          action: Check that its container and port answer

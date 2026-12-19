@@ -1,0 +1,1979 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Market Data",
+    "description": "Live and past BTC and USDT prices from Indodax, Binance and Tokocrypto, compared in rupiah.\n\n- **Prices are strings**, so that no digit is lost. Parse them as decimals, not as floating-point numbers.\n- **No sign-in** is needed. Requests and streams are limited per address.\n- **Times** are UTC in RFC 3339. Offsets are accepted in requests, but `+` must be sent as `%2B`.\n- **Null** means unknown or not applicable, as each field explains. It never means zero.\n- **Compatibility:** fields, reasons and error codes may be added to `v1`, so ignore what you do not know. Removing or redefining one needs `v2`.\n- **Retries:** every request only reads, so repeating it is safe. After 429 or 503, wait for `Retry-After` seconds.\n- **Support:** every public answer has an `X-Request-Id`. Quote it when reporting a problem.\n\nReferences such as FR-03 and AC-07 point to REQUIREMENTS.md. Limits and time limits are the defaults in config/default.toml.",
+    "version": "0.1.0"
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:8080",
+      "description": "Public port, local"
+    }
+  ],
+  "paths": {
+    "/livez": {
+      "servers": [
+        {
+          "url": "http://127.0.0.1:9090",
+          "description": "Private port, local"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Operations"
+        ],
+        "summary": "Is the process alive?",
+        "description": "Restart the service when this does not answer.\n\nRequirements: FR-09.",
+        "operationId": "livez",
+        "responses": {
+          "200": {
+            "description": "Alive.",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                },
+                "example": "ok\n"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/metrics": {
+      "servers": [
+        {
+          "url": "http://127.0.0.1:9090",
+          "description": "Private port, local"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Operations"
+        ],
+        "summary": "Measurements for Prometheus",
+        "description": "Requirements: FR-09.",
+        "operationId": "metrics",
+        "responses": {
+          "200": {
+            "description": "Prometheus text format.",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ops/status": {
+      "servers": [
+        {
+          "url": "http://127.0.0.1:9090",
+          "description": "Private port, local"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Operations"
+        ],
+        "summary": "What is wrong, since when, and did it recover?",
+        "description": "Requirements: FR-09, FR-10; AC-08.",
+        "operationId": "status",
+        "responses": {
+          "200": {
+            "description": "The state now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceStatus"
+                },
+                "example": {
+                  "disruptions": [
+                    {
+                      "cause": "connection_silent",
+                      "endedAt": null,
+                      "exchange": "binance",
+                      "pairs": [
+                        "BTC/IDR",
+                        "BTC/USDT",
+                        "USDT/IDR"
+                      ],
+                      "startedAt": "2026-12-19T02:14:47.200Z"
+                    }
+                  ],
+                  "exchanges": [
+                    {
+                      "exchange": "binance",
+                      "lastConfirmedAt": "2026-12-19T02:14:40.200Z",
+                      "lastRecoveredAt": null,
+                      "since": "2026-12-19T02:14:47.200Z",
+                      "status": "stale"
+                    }
+                  ],
+                  "quotations": [
+                    {
+                      "exchange": "binance",
+                      "lastConfirmedAt": "2026-12-19T02:14:40.200Z",
+                      "lastTradeAt": "2026-12-19T02:14:40.118Z",
+                      "pair": "BTC/USDT",
+                      "reason": "connection_silent",
+                      "since": "2026-12-19T02:14:47.200Z",
+                      "status": "stale"
+                    }
+                  ],
+                  "recording": {
+                    "enabled": true,
+                    "queueBytes": 0,
+                    "role": "recording"
+                  },
+                  "startedAt": "2026-12-19T01:02:10.512Z",
+                  "viewers": 214
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/readyz": {
+      "servers": [
+        {
+          "url": "http://127.0.0.1:9090",
+          "description": "Private port, local"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Operations"
+        ],
+        "summary": "Can it receive requests?",
+        "description": "Ready once initialised. Exchange and database outages do not change this, because they must not\ntake the whole service out; see `/ops/status` for those.\n\nRequirements: FR-07, FR-09; AC-04, AC-15.",
+        "operationId": "readyz",
+        "responses": {
+          "200": {
+            "description": "Ready.",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                },
+                "example": "ready\n"
+              }
+            }
+          },
+          "503": {
+            "description": "Still starting.",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                },
+                "example": "starting\n"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/history": {
+      "get": {
+        "tags": [
+          "Price history"
+        ],
+        "summary": "Prices over a period",
+        "description": "Open, high, low, close and volume per interval, with everything that was not recorded listed in\n`gaps`. Long periods arrive in parts of at most 1,000 points: continue from `nextFrom` until it\nis null. Recent points can still be corrected by a repair.\n\nRequirements: FR-04, FR-10, FR-11; AC-14, AC-15.",
+        "operationId": "history",
+        "parameters": [
+          {
+            "name": "exchange",
+            "in": "query",
+            "description": "Exchange name, as in `/v1/markets`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "indodax"
+          },
+          {
+            "name": "pair",
+            "in": "query",
+            "description": "Pair, as in `/v1/markets`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "BTC/IDR"
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "Start, included.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "example": "2026-12-22T07:00:00Z"
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "End, excluded. Must be after `from`; may be in the future.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "example": "2026-12-22T08:00:00Z"
+          },
+          {
+            "name": "interval",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Length of the period that each point summarises. Days start at 00:00 UTC.",
+              "enum": [
+                "1s",
+                "1m",
+                "1h",
+                "1d"
+              ]
+            }
+          },
+          {
+            "name": "currency",
+            "in": "query",
+            "description": "Points have a different form when this converts them; see `PricePoint`. Pairs quoted in\nrupiah are never converted.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "`original`: the pair's own quote currency. `idr`: rupiah.",
+              "default": "original",
+              "enum": [
+                "original",
+                "idr"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The recorded part of the period.",
+            "headers": {
+              "X-Request-Id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Identifies this request in the service's logs"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PricePeriod"
+                },
+                "examples": {
+                  "Converted to rupiah": {
+                    "value": {
+                      "currency": "IDR",
+                      "exchange": "binance",
+                      "gaps": [],
+                      "interval": "1m",
+                      "nextFrom": "2026-12-22T07:13:00Z",
+                      "pair": "BTC/USDT",
+                      "points": [
+                        {
+                          "at": "2026-12-22T07:05:00Z",
+                          "close": "871524312",
+                          "detail": "second",
+                          "rate": "18470",
+                          "rateAt": "2026-12-22T07:05:41Z",
+                          "reason": null
+                        },
+                        {
+                          "at": "2026-12-22T07:12:00Z",
+                          "close": null,
+                          "detail": "second",
+                          "rate": null,
+                          "rateAt": null,
+                          "reason": "rate_too_old"
+                        }
+                      ],
+                      "recordingStartedAt": "2026-12-21T00:00:00Z"
+                    }
+                  },
+                  "Original currency": {
+                    "value": {
+                      "currency": "IDR",
+                      "exchange": "indodax",
+                      "gaps": [
+                        {
+                          "detail": null,
+                          "from": "2026-12-22T07:20:00Z",
+                          "state": "open",
+                          "to": "2026-12-22T07:31:00Z"
+                        }
+                      ],
+                      "interval": "1m",
+                      "nextFrom": null,
+                      "pair": "BTC/IDR",
+                      "points": [
+                        {
+                          "at": "2026-12-22T07:05:00Z",
+                          "close": "871346000",
+                          "detail": "second",
+                          "high": "871412000",
+                          "low": "870837000",
+                          "open": "871212000",
+                          "trades": 9,
+                          "volume": "0.0412"
+                        }
+                      ],
+                      "recordingStartedAt": "2026-12-21T00:00:00Z"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A parameter is missing or invalid (`bad_request`).",
+            "headers": {
+              "X-Request-Id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Identifies this request in the service's logs"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                },
+                "example": {
+                  "error": {
+                    "code": "bad_request",
+                    "message": "the requested time is in the future"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The exchange and pair are not supported (`not_found`), or recording had not started yet\n(`before_recording`).",
+            "headers": {
+              "X-Request-Id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Identifies this request in the service's logs"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                },
+                "examples": {
+                  "Before recording": {
+                    "value": {
+                      "error": {
+                        "code": "before_recording",
+                        "message": "no prices were recorded at that time",
+                        "recordingStartedAt": "2026-12-21T00:00:00Z"
+                      }
+                    }
+                  },
+                  "Not supported": {
+                    "value": {
+                      "error": {
+                        "code": "not_found",
+                        "message": "ETH/IDR on indodax is not supported"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "More than 5 requests a second from one address, after a first 20 (`too_many_requests`).",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Seconds to wait"
+              },
+              "X-Request-Id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Identifies this request in the service's logs"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                },
+                "example": {
+                  "error": {
+                    "code": "too_many_requests",
+                    "message": "slow down and try again"
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database does not answer, or the service runs without history\n(`history_unavailable`).",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Seconds to wait"
+              },
+              "X-Request-Id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Identifies this request in the service's logs"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                },
+                "example": {
+                  "error": {
+                    "code": "history_unavailable",
+                    "message": "price history is temporarily unavailable; live prices still work"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/history/at": {
+      "get": {
+        "tags": [
+          "Price history"
+        ],
+        "summary": "The price at a past moment",
+        "description": "The last trade at or before the moment, exact to the second. If part of the time before it was\nnot recorded, the answer still holds the last known price but says `certain: false` and why.\n\nRequirements: FR-04, FR-10, FR-11; AC-13, AC-14, AC-15.",
+        "operationId": "history_at",
+        "parameters": [
+          {
+            "name": "exchange",
+            "in": "query",
+            "description": "Exchange name, as in `/v1/markets`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "indodax"
+          },
+          {
+            "name": "pair",
+            "in": "query",
+            "description": "Pair, as in `/v1/markets`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "BTC/IDR"
+          },
+          {
+            "name": "at",
+            "in": "query",
+            "description": "The moment. Not in the future.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "example": "2026-12-22T07:05:30Z"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The price, or null before the first trade.",
+            "headers": {
+              "X-Request-Id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Identifies this request in the service's logs"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PriceAt"
+                },
+                "examples": {
+                  "Certain": {
+                    "value": {
+                      "certain": true,
+                      "currency": "IDR",
+                      "detail": "second",
+                      "exchange": "indodax",
+                      "idr": {
+                        "method": "direct",
+                        "rate": null,
+                        "rateAt": null,
+                        "reason": null,
+                        "value": "871346000"
+                      },
+                      "pair": "BTC/IDR",
+                      "price": "871346000",
+                      "priceAt": "2026-12-22T07:05:27Z",
+                      "reason": null,
+                      "requestedAt": "2026-12-22T07:05:30Z"
+                    }
+                  },
+                  "Inside a recording gap": {
+                    "value": {
+                      "certain": false,
+                      "currency": "IDR",
+                      "detail": "second",
+                      "exchange": "indodax",
+                      "idr": {
+                        "method": "direct",
+                        "rate": null,
+                        "rateAt": null,
+                        "reason": null,
+                        "value": "871346000"
+                      },
+                      "pair": "BTC/IDR",
+                      "price": "871346000",
+                      "priceAt": "2026-12-22T07:19:58Z",
+                      "reason": "recording_gap",
+                      "requestedAt": "2026-12-22T07:25:00Z"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A parameter is missing or invalid (`bad_request`).",
+            "headers": {
+              "X-Request-Id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Identifies this request in the service's logs"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                },
+                "example": {
+                  "error": {
+                    "code": "bad_request",
+                    "message": "the requested time is in the future"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The exchange and pair are not supported (`not_found`), or recording had not started yet\n(`before_recording`).",
+            "headers": {
+              "X-Request-Id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Identifies this request in the service's logs"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                },
+                "examples": {
+                  "Before recording": {
+                    "value": {
+                      "error": {
+                        "code": "before_recording",
+                        "message": "no prices were recorded at that time",
+                        "recordingStartedAt": "2026-12-21T00:00:00Z"
+                      }
+                    }
+                  },
+                  "Not supported": {
+                    "value": {
+                      "error": {
+                        "code": "not_found",
+                        "message": "ETH/IDR on indodax is not supported"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "More than 5 requests a second from one address, after a first 20 (`too_many_requests`).",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Seconds to wait"
+              },
+              "X-Request-Id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Identifies this request in the service's logs"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                },
+                "example": {
+                  "error": {
+                    "code": "too_many_requests",
+                    "message": "slow down and try again"
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database does not answer, or the service runs without history\n(`history_unavailable`).",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Seconds to wait"
+              },
+              "X-Request-Id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Identifies this request in the service's logs"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                },
+                "example": {
+                  "error": {
+                    "code": "history_unavailable",
+                    "message": "price history is temporarily unavailable; live prices still work"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/markets": {
+      "get": {
+        "tags": [
+          "Live prices"
+        ],
+        "summary": "All current prices",
+        "description": "Everything a market view needs, in one answer: each quotation with its status and rupiah\nvalue, and the comparison between exchanges. An interrupted exchange does not affect the\nothers. To follow changes, use `/v1/stream` instead of repeating this request.\n\nRequirements: FR-01, FR-02, FR-04, FR-05, FR-06, FR-07; AC-01, AC-03, AC-04.",
+        "operationId": "markets",
+        "responses": {
+          "200": {
+            "description": "The market now. Never cached.",
+            "headers": {
+              "X-Request-Id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Identifies this request in the service's logs"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketMessage"
+                },
+                "example": {
+                  "comparisons": [
+                    {
+                      "asset": "BTC",
+                      "available": true,
+                      "currency": "IDR",
+                      "difference": "312312",
+                      "differencePercent": "0.04",
+                      "highest": {
+                        "exchanges": [
+                          "binance",
+                          "tokocrypto"
+                        ],
+                        "method": "converted",
+                        "value": "871524312"
+                      },
+                      "lowest": {
+                        "exchanges": [
+                          "indodax"
+                        ],
+                        "method": "direct",
+                        "value": "871212000"
+                      },
+                      "reason": null
+                    }
+                  ],
+                  "generatedAt": "2026-12-19T02:15:00.500Z",
+                  "quotes": [
+                    {
+                      "base": "BTC",
+                      "comparable": true,
+                      "exchange": "binance",
+                      "feedConfirmedAt": "2026-12-19T02:15:00.310Z",
+                      "idr": {
+                        "method": "converted",
+                        "rate": "18470",
+                        "rateExchange": "binance",
+                        "rateTradeAt": "2026-12-19T02:14:49.000Z",
+                        "reason": null,
+                        "usable": true,
+                        "value": "871524312"
+                      },
+                      "lastTradeAt": "2026-12-19T02:15:00.120Z",
+                      "liquidityGroup": "binance-shared",
+                      "pair": "BTC/USDT",
+                      "price": "47185.94",
+                      "priceType": "last_trade",
+                      "quote": "USDT",
+                      "status": "current",
+                      "statusReason": null,
+                      "statusSince": "2026-12-19T01:02:11.040Z"
+                    }
+                  ],
+                  "version": 18342
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "More than 20 requests a second from one address, after a first 100 (`too_many_requests`).",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Seconds to wait"
+              },
+              "X-Request-Id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Identifies this request in the service's logs"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                },
+                "example": {
+                  "error": {
+                    "code": "too_many_requests",
+                    "message": "slow down and try again"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/stream": {
+      "get": {
+        "tags": [
+          "Live prices"
+        ],
+        "summary": "Follow prices as they change",
+        "description": "Server-Sent Events. The `data` of each event is one JSON object:\n\n- `snapshot`: a `MarketMessage` with everything. First on every connection, and again if you\n  fell behind.\n- `update`: a `MarketMessage` with what changed. At most every 500 ms.\n- `heartbeat`: a `Heartbeat`, after 3 s without another event.\n\nReplace your whole state on `snapshot`. Within a connection, each `update` has the next\n`version`. Only the latest state is sent, not every trade.\n\nTreat all prices as not live and reconnect, after a short random delay, when nothing arrives\nfor 8 s. There is nothing to resume: a new connection starts with a `snapshot`. A viewer that\ncannot receive for 10 s is disconnected.\n\nRequirements: FR-03, FR-06, FR-08; AC-02, AC-05, AC-06, AC-07.",
+        "operationId": "stream",
+        "responses": {
+          "200": {
+            "description": "Events until either side disconnects.",
+            "headers": {
+              "X-Request-Id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Identifies this request in the service's logs"
+              }
+            },
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                },
+                "example": "event: heartbeat\ndata: {\"version\":18342,\"serverTime\":\"2026-12-19T02:15:00.500Z\"}\n\n"
+              }
+            }
+          },
+          "429": {
+            "description": "One address has 100 open streams (`too_many_requests`).",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Seconds to wait"
+              },
+              "X-Request-Id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Identifies this request in the service's logs"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                },
+                "example": {
+                  "error": {
+                    "code": "too_many_requests",
+                    "message": "slow down and try again"
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "All 1,200 places are taken (`at_capacity`).",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Seconds to wait"
+              },
+              "X-Request-Id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Identifies this request in the service's logs"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                },
+                "example": {
+                  "error": {
+                    "code": "at_capacity",
+                    "message": "the service is full; try again shortly"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Comparison": {
+        "type": "object",
+        "description": "Lowest and highest price of one asset across independent markets (FR-05). Exchanges that share\na market count once.",
+        "required": [
+          "asset",
+          "currency",
+          "available",
+          "reason",
+          "lowest",
+          "highest",
+          "difference",
+          "differencePercent"
+        ],
+        "properties": {
+          "asset": {
+            "type": "string",
+            "example": "BTC"
+          },
+          "available": {
+            "type": "boolean",
+            "description": "Whether at least two independent markets have a comparable price. When false, the four\nresult fields are null."
+          },
+          "currency": {
+            "type": "string",
+            "description": "Currency of every value in the comparison.",
+            "example": "IDR"
+          },
+          "difference": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`highest` minus `lowest`, in whole rupiah.",
+            "example": "312312"
+          },
+          "differencePercent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`difference` as a percentage of `lowest`, with two decimals.",
+            "example": "0.04"
+          },
+          "highest": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ComparisonSide"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lowest": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ComparisonSide"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ComparisonIssue",
+                "description": "Why there is no comparison. Null when there is one."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "ComparisonIssue": {
+        "type": "string",
+        "enum": [
+          "no_comparable_price",
+          "only_one_independent_market"
+        ]
+      },
+      "ComparisonSide": {
+        "type": "object",
+        "description": "One end of a comparison.",
+        "required": [
+          "exchanges",
+          "value",
+          "method"
+        ],
+        "properties": {
+          "exchanges": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Every exchange that shares this price's market.",
+            "example": [
+              "binance",
+              "tokocrypto"
+            ]
+          },
+          "method": {
+            "$ref": "#/components/schemas/Method"
+          },
+          "value": {
+            "type": "string",
+            "description": "Whole rupiah.",
+            "example": "871524312"
+          }
+        }
+      },
+      "Detail": {
+        "type": "string",
+        "description": "How precisely a price was recorded. `minute`: restored from the exchange's minute summaries.",
+        "enum": [
+          "second",
+          "minute"
+        ]
+      },
+      "Disruption": {
+        "type": "object",
+        "description": "One interruption of an exchange, from the first affected quotation to the last recovery.",
+        "required": [
+          "exchange",
+          "pairs",
+          "cause",
+          "startedAt",
+          "endedAt"
+        ],
+        "properties": {
+          "cause": {
+            "$ref": "#/components/schemas/StatusReason",
+            "description": "Why the first pair was interrupted."
+          },
+          "endedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Null while the interruption lasts."
+          },
+          "exchange": {
+            "type": "string",
+            "example": "binance"
+          },
+          "pairs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Every pair affected so far.",
+            "example": [
+              "BTC/IDR"
+            ]
+          },
+          "startedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "Doubt": {
+        "type": "string",
+        "description": "Why an answer about the past is uncertain. `not_yet_recorded`: too recent; ask again in a few\nseconds. `recording_interrupted`: recording has stopped and may catch up later.\n`recording_gap`: part of the time before the moment was not recorded. `minute_detail_only`:\nthe moment lies inside a minute that was restored only as a whole.",
+        "enum": [
+          "not_yet_recorded",
+          "recording_interrupted",
+          "recording_gap",
+          "minute_detail_only"
+        ]
+      },
+      "ErrorBody": {
+        "type": "object",
+        "description": "The body of every error.",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/ErrorDetail"
+          }
+        }
+      },
+      "ErrorCode": {
+        "type": "string",
+        "description": "`bad_request`: a parameter is missing or invalid, or `at` is in the future.\n`not_found`: this exchange and pair are not supported.\n`before_recording`: supported, but the time is before its recording began.\n`too_many_requests`: this client's allowance is used up.\n`at_capacity`: the service has no room for another viewer.\n`history_unavailable`: history cannot be read now; live prices still work.",
+        "enum": [
+          "bad_request",
+          "not_found",
+          "before_recording",
+          "too_many_requests",
+          "at_capacity",
+          "history_unavailable"
+        ]
+      },
+      "ErrorDetail": {
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/ErrorCode",
+            "description": "Decide by this, not by `message`."
+          },
+          "message": {
+            "type": "string",
+            "description": "An explanation for developers. The wording may change."
+          },
+          "recordingStartedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Only with `before_recording`: the earliest moment that can be asked about, or null if\nnothing was recorded yet."
+          }
+        }
+      },
+      "ExchangeHealth": {
+        "type": "object",
+        "required": [
+          "exchange",
+          "status",
+          "since",
+          "lastConfirmedAt",
+          "lastRecoveredAt"
+        ],
+        "properties": {
+          "exchange": {
+            "type": "string",
+            "example": "binance"
+          },
+          "lastConfirmedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "lastRecoveredAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "status": {
+            "$ref": "#/components/schemas/Status",
+            "description": "The worst status among the exchange's quotations."
+          }
+        }
+      },
+      "GapState": {
+        "type": "string",
+        "description": "`open`: may still be repaired. `permanent`: the exchange no longer has the data.\n`repaired`: restored by the minute only; listed only with `interval=1s`.",
+        "enum": [
+          "open",
+          "permanent",
+          "repaired"
+        ]
+      },
+      "Heartbeat": {
+        "type": "object",
+        "description": "Sent when nothing changed for a while, so that a silent connection can be told from a quiet\nmarket.",
+        "required": [
+          "version",
+          "serverTime"
+        ],
+        "properties": {
+          "serverTime": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The version this connection already has.",
+            "example": 18342,
+            "minimum": 1
+          }
+        }
+      },
+      "HistoricIdrValue": {
+        "type": "object",
+        "description": "The rupiah value of a past price, calculated with the rate recorded for that time (FR-04).",
+        "required": [
+          "value",
+          "method",
+          "rate",
+          "rateAt",
+          "reason"
+        ],
+        "properties": {
+          "method": {
+            "$ref": "#/components/schemas/Method"
+          },
+          "rate": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Rupiah per unit of `currency`. Null for `direct`, or without a reliable rate.",
+            "example": "18470"
+          },
+          "rateAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the trade behind `rate` was made."
+          },
+          "reason": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RateIssue",
+                "description": "Why the price could not be converted. Null otherwise."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "value": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Whole rupiah, rounded half up. Null without a price or a reliable rate.",
+            "example": "871346000"
+          }
+        }
+      },
+      "IdrValue": {
+        "type": "object",
+        "description": "The rupiah value of a live price, with the rate it was calculated with (FR-04).",
+        "required": [
+          "value",
+          "method",
+          "rate",
+          "rateExchange",
+          "rateTradeAt",
+          "usable",
+          "reason"
+        ],
+        "properties": {
+          "method": {
+            "$ref": "#/components/schemas/Method"
+          },
+          "rate": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Rupiah per unit of the quote currency. Null for `direct`, or when unknown.",
+            "example": "18470"
+          },
+          "rateExchange": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The exchange that `rate` comes from; always the quotation's own.",
+            "example": "binance"
+          },
+          "rateTradeAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the trade behind `rate` was made."
+          },
+          "reason": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RateIssue",
+                "description": "Why the rate is not usable. Null when it is."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "usable": {
+            "type": "boolean",
+            "description": "Whether the conversion can be trusted. About the rate only: the price itself may still be\ninterrupted."
+          },
+          "value": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Whole rupiah, rounded half up. Null when no rate is known. Not to be relied on unless\n`usable` is true.",
+            "example": "871524312"
+          }
+        }
+      },
+      "Interval": {
+        "type": "string",
+        "description": "Length of the period that each point summarises. Days start at 00:00 UTC.",
+        "enum": [
+          "1s",
+          "1m",
+          "1h",
+          "1d"
+        ]
+      },
+      "MarketMessage": {
+        "type": "object",
+        "description": "The market, or what changed in it. A snapshot holds everything. An `update` holds only what\nchanged since the version before, each item whole: replace yours, never merge fields.",
+        "required": [
+          "version",
+          "generatedAt",
+          "quotes",
+          "comparisons"
+        ],
+        "properties": {
+          "comparisons": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Comparison"
+            },
+            "description": "Identified by `asset`."
+          },
+          "generatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the service calculated this. Not the time of any trade."
+          },
+          "quotes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Quote"
+            },
+            "description": "Identified by `exchange` and `pair`."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Goes up by one with every change. Starts again when the service restarts or another copy\nof it answers, so compare versions only within one connection.",
+            "example": 18342,
+            "minimum": 1
+          }
+        }
+      },
+      "Method": {
+        "type": "string",
+        "description": "`direct`: quoted in rupiah by the exchange. `converted`: calculated with the same exchange's\nUSDT/IDR price.",
+        "enum": [
+          "direct",
+          "converted"
+        ]
+      },
+      "PriceAt": {
+        "type": "object",
+        "description": "The price at a past moment, and whether the record is complete enough to be sure (FR-11).",
+        "required": [
+          "exchange",
+          "pair",
+          "requestedAt",
+          "price",
+          "currency",
+          "priceAt",
+          "detail",
+          "certain",
+          "reason",
+          "idr"
+        ],
+        "properties": {
+          "certain": {
+            "type": "boolean",
+            "description": "False when a later trade may exist that was not recorded. Then do not present `price` as\nthe price at that moment without saying so."
+          },
+          "currency": {
+            "type": "string",
+            "description": "The pair's own quote currency.",
+            "example": "IDR"
+          },
+          "detail": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Detail",
+                "description": "Null without a price."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "exchange": {
+            "type": "string",
+            "example": "indodax"
+          },
+          "idr": {
+            "$ref": "#/components/schemas/HistoricIdrValue"
+          },
+          "pair": {
+            "type": "string",
+            "example": "BTC/IDR"
+          },
+          "price": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Price of the last trade at or before that second, as a decimal string in `currency`. Null\nwhen nothing had been traded since recording began.",
+            "example": "871346000"
+          },
+          "priceAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The second of that trade. With `detail` = `minute`, the start of the minute containing it."
+          },
+          "reason": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Doubt",
+                "description": "Why the answer is uncertain. Null when it is certain."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "requestedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The moment asked about. Prices are recorded by the second, so it means the whole second\nthat contains it."
+          }
+        }
+      },
+      "PricePeriod": {
+        "type": "object",
+        "description": "Recorded prices over a period, with everything that is missing from them (FR-11).",
+        "required": [
+          "exchange",
+          "pair",
+          "interval",
+          "currency",
+          "recordingStartedAt",
+          "points",
+          "gaps",
+          "nextFrom"
+        ],
+        "properties": {
+          "currency": {
+            "type": "string",
+            "description": "Currency of the prices in `points`.",
+            "example": "IDR"
+          },
+          "exchange": {
+            "type": "string",
+            "example": "indodax"
+          },
+          "gaps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RecordingGap"
+            },
+            "description": "Times that were not fully recorded, limited to the period these points cover."
+          },
+          "interval": {
+            "$ref": "#/components/schemas/Interval"
+          },
+          "nextFrom": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When not null, there are more points: repeat the request with this as `from`."
+          },
+          "pair": {
+            "type": "string",
+            "example": "BTC/IDR"
+          },
+          "points": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PricePoint"
+            },
+            "description": "In time order, at most 1,000. A time without trades has no point. The last price may be\ncarried forward, but never across a gap.",
+            "maxItems": 1000
+          },
+          "recordingStartedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Start of this quotation's history. Nothing earlier exists."
+          }
+        }
+      },
+      "PricePoint": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "In the pair's own currency.",
+            "required": [
+              "at",
+              "open",
+              "high",
+              "low",
+              "close",
+              "volume",
+              "trades",
+              "detail"
+            ],
+            "properties": {
+              "at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "Start of the interval."
+              },
+              "close": {
+                "type": "string",
+                "example": "871346000"
+              },
+              "detail": {
+                "$ref": "#/components/schemas/Detail",
+                "description": "The least precise detail in the interval."
+              },
+              "high": {
+                "type": "string",
+                "example": "871412000"
+              },
+              "low": {
+                "type": "string",
+                "example": "870837000"
+              },
+              "open": {
+                "type": "string",
+                "example": "871212000"
+              },
+              "trades": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "description": "Number of trades. Null when the exchange's history does not say."
+              },
+              "volume": {
+                "type": "string",
+                "description": "Amount traded, in the base asset.",
+                "example": "0.0412"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Converted to rupiah. Only the closing price: its high and the rate's high may be at\ndifferent moments.",
+            "required": [
+              "at",
+              "close",
+              "rate",
+              "rateAt",
+              "reason",
+              "detail"
+            ],
+            "properties": {
+              "at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "Start of the interval."
+              },
+              "close": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Whole rupiah at the rate that applied when the interval ended. Null without a\nreliable rate.",
+                "example": "871524312"
+              },
+              "detail": {
+                "$ref": "#/components/schemas/Detail",
+                "description": "The least precise detail in the interval."
+              },
+              "rate": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "example": "18470"
+              },
+              "rateAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "reason": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/RateIssue",
+                    "description": "Why `close` is null. Null when it is not."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "description": "One second, minute, hour or day. All prices are decimal strings."
+      },
+      "PriceType": {
+        "type": "string",
+        "enum": [
+          "last_trade"
+        ]
+      },
+      "QuotationHealth": {
+        "type": "object",
+        "required": [
+          "exchange",
+          "pair",
+          "status",
+          "reason",
+          "since",
+          "lastConfirmedAt",
+          "lastTradeAt"
+        ],
+        "properties": {
+          "exchange": {
+            "type": "string",
+            "example": "binance"
+          },
+          "lastConfirmedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the feed was last known to be working."
+          },
+          "lastTradeAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "pair": {
+            "type": "string",
+            "example": "BTC/USDT"
+          },
+          "reason": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StatusReason",
+                "description": "Null when current."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When `status` last changed."
+          },
+          "status": {
+            "$ref": "#/components/schemas/Status"
+          }
+        }
+      },
+      "Quote": {
+        "type": "object",
+        "description": "One pair on one exchange: its latest price and whether it can be trusted now (FR-02, FR-06).",
+        "required": [
+          "exchange",
+          "pair",
+          "base",
+          "quote",
+          "price",
+          "priceType",
+          "status",
+          "statusReason",
+          "statusSince",
+          "lastTradeAt",
+          "feedConfirmedAt",
+          "liquidityGroup",
+          "comparable",
+          "idr"
+        ],
+        "properties": {
+          "base": {
+            "type": "string",
+            "description": "The asset being priced.",
+            "example": "BTC"
+          },
+          "comparable": {
+            "type": "boolean",
+            "description": "Whether this price takes part in `comparisons`: current, traded recently (60 s by default)\nand with a usable rupiah value."
+          },
+          "exchange": {
+            "type": "string",
+            "description": "Where the price comes from.",
+            "example": "binance"
+          },
+          "feedConfirmedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the feed was last known to be working. Null until it is first confirmed. A change to\nthis field alone is not sent as an `update`."
+          },
+          "idr": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/IdrValue",
+                "description": "Value in rupiah. Null without a price."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lastTradeAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the exchange made the trade behind `price`. Null without a price."
+          },
+          "liquidityGroup": {
+            "type": "string",
+            "description": "Exchanges with the same group share one market. Never present a price difference between\nthem.",
+            "example": "binance-shared"
+          },
+          "pair": {
+            "type": "string",
+            "description": "Asset and quote currency. With `exchange`, this identifies the quotation.",
+            "example": "BTC/USDT"
+          },
+          "price": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Latest traded price, with every digit the exchange reported: a decimal string in the `quote`\ncurrency. Null until a first trade is known; that is never a price of zero. It remains\nafter an interruption, so check `status` before calling it live.",
+            "example": "47185.94"
+          },
+          "priceType": {
+            "$ref": "#/components/schemas/PriceType",
+            "description": "How `price` is defined."
+          },
+          "quote": {
+            "type": "string",
+            "description": "The currency of `price`.",
+            "example": "USDT"
+          },
+          "status": {
+            "$ref": "#/components/schemas/Status",
+            "description": "Whether the feed is confirmed to be working. A quiet market stays `current`; see\n`lastTradeAt` for the age of the price."
+          },
+          "statusReason": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StatusReason",
+                "description": "Why the quotation is not current. Null when it is."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "statusSince": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When `status` last changed."
+          }
+        }
+      },
+      "RateIssue": {
+        "type": "string",
+        "description": "Why a conversion rate cannot be used. `rate_missing`: no rate is known.\n`rate_interrupted`: the rate's own feed is not current (live prices only).\n`rate_too_old`: last traded more than 5 minutes before (default).\n`rate_uncertain`: a recording gap may hide a newer rate (history only).",
+        "enum": [
+          "rate_missing",
+          "rate_interrupted",
+          "rate_too_old",
+          "rate_uncertain"
+        ]
+      },
+      "Recording": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "role",
+          "queueBytes"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "False when the service runs without a recording database."
+          },
+          "queueBytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Records on disk that the database does not have yet. Growth means it is not accepting\nthem. Null when recording is not enabled.",
+            "minimum": 0
+          },
+          "role": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RecordingRole",
+                "description": "Null when recording is not enabled."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "RecordingGap": {
+        "type": "object",
+        "description": "A time that was not fully recorded (FR-10).",
+        "required": [
+          "from",
+          "to",
+          "state",
+          "detail"
+        ],
+        "properties": {
+          "detail": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Detail",
+                "description": "Detail that could be restored. Null when nothing was restored."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "from": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Included."
+          },
+          "state": {
+            "$ref": "#/components/schemas/GapState"
+          },
+          "to": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Excluded."
+          }
+        }
+      },
+      "RecordingRole": {
+        "type": "string",
+        "description": "What this copy does with prices. `waiting`: undecided, for example because the database is\nunreachable; prices are queued. `recording`: it writes the history. `standby`: another copy does.",
+        "enum": [
+          "waiting",
+          "recording",
+          "standby"
+        ]
+      },
+      "ServiceStatus": {
+        "type": "object",
+        "description": "This copy of the service, as an operator sees it.",
+        "required": [
+          "startedAt",
+          "exchanges",
+          "quotations",
+          "disruptions",
+          "viewers",
+          "recording"
+        ],
+        "properties": {
+          "disruptions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Disruption"
+            },
+            "description": "Recent interruptions since this copy started, including any that still last."
+          },
+          "exchanges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExchangeHealth"
+            }
+          },
+          "quotations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QuotationHealth"
+            }
+          },
+          "recording": {
+            "$ref": "#/components/schemas/Recording"
+          },
+          "startedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "viewers": {
+            "type": "integer",
+            "description": "Open streams.",
+            "minimum": 0
+          }
+        }
+      },
+      "Status": {
+        "type": "string",
+        "description": "`current`: the feed is confirmed to be working. `stale`: the feed was interrupted less than\n30 s ago (default); the price may be out of date. `unavailable`: interrupted for longer, or no\nprice was ever received.",
+        "enum": [
+          "current",
+          "stale",
+          "unavailable"
+        ]
+      },
+      "StatusReason": {
+        "type": "string",
+        "description": "Why a quotation is not current. `connecting`: not confirmed yet.\n`connection_closed` and `connection_silent`: the whole exchange is affected.\n`subscription_silent`: only this pair stopped arriving.\n`price_unconfirmed`: an implausible price could not be confirmed.",
+        "enum": [
+          "connecting",
+          "connection_closed",
+          "connection_silent",
+          "subscription_silent",
+          "price_unconfirmed"
+        ]
+      }
+    }
+  },
+  "security": [],
+  "tags": [
+    {
+      "name": "Live prices",
+      "description": "Public. Prices now."
+    },
+    {
+      "name": "Price history",
+      "description": "Public. Prices recorded since launch."
+    },
+    {
+      "name": "Operations",
+      "description": "Private port only; never expose it publicly."
+    }
+  ]
+}
