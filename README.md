@@ -135,7 +135,7 @@ Added after a review of the backend:
 | Trades dated more than 7 days ago are rejected | One wrong date from an exchange used to block all recording |
 | The service exits with an error if the recorder or writer crashes, so that its supervisor restarts it | Recording could otherwise stop while live prices looked healthy |
 | Database faults during gap repair are logged as errors and counted in `gap_repair_errors_total` | They were hidden among ordinary outages |
-| The server buffers at most 16 KB per viewer in the operating system, and the page treats prices more than 8 s late as not live | Slow viewers used to see old prices as live |
+| The server asks the operating system to buffer at most 16 KB per viewer (Linux can hold about 50 KB in a burst), and the page treats prices more than 8 s late as not live | Slow viewers used to see old prices as live |
 
 Added with the API contract:
 

@@ -288,8 +288,11 @@ async fn slow_viewer_gets_a_fresh_snapshot_instead_of_a_long_backlog() {
     trading.abort();
     let queued = backlog.saturating_sub(own_buffer);
     println!("backlog {backlog} bytes, of which {own_buffer} fit in the viewer's buffer");
-    // 16 KB in the operating system and up to 16 messages waiting in the HTTP layer.
-    assert!(queued < 110 * 1024, "the service queued {queued} bytes");
+    // Linux fills a whole segment, up to 64 KB, before it applies the limit of 16 KB.
+    let system = if cfg!(target_os = "linux") { 64 } else { 16 };
+    // Up to 16 messages also wait in the HTTP layer.
+    let allowed = (system + 94) * 1024;
+    assert!(queued < allowed, "the service queued {queued} bytes");
     service.app.stop().await;
 }
 

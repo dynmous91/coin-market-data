@@ -61,6 +61,8 @@ test('E2E-28 | the page fits a small phone', async ({ page, view }) => {
   await page.setViewportSize({ width: 320, height: 640 });
   await world.reset({ history: history() });
   await page.goto('/');
+  // Phones differ in their fonts; a wide one needs the most room.
+  await page.evaluate(() => (document.body.style.fontFamily = 'Verdana, "DejaVu Sans"'));
   await expect(page.getByText('Rp871.000.000').first()).toBeVisible();
   const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(await overflow()).toBeLessThanOrEqual(0);

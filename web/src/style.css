@@ -69,7 +69,7 @@ tr:not([data-status='current']) .price { color: var(--muted); font-weight: 400; 
 @keyframes changed { from { background: var(--highlight); } }
 
 button, input, select { font: inherit; color: inherit; }
-button, input, select { min-height: 36px; padding: 5px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+button, input, select { max-width: 100%; min-height: 36px; padding: 5px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
 button { cursor: pointer; }
 button:hover { border-color: var(--accent); }
 button.quiet { color: var(--accent); }
