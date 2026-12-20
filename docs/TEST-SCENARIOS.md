@@ -101,6 +101,9 @@ Simulated exchanges follow the feed behaviour measured in the analysis and can b
 | UT-50 | AC-12 | Low | Reconnecting fails repeatedly | Waits grow to 10 s at most; stopping stops | `waits longer after repeated failures and stops when asked` |
 
 | UT-51 | FR-06, FR-11 | High | Server clock is synchronized with a device two hours slow; device wall clock then jumps four hours | History and ages continue to use elapsed server time | `keeps history and market ages on server time despite device clock changes` |
+| UT-54 | FR-11 | High | A long history arrives in ten parts | Every part is read | `reads every part of a long period` |
+| UT-55 | AC-14, FR-11 | Medium | A gap is cut between two parts | Shown and counted as one gap | `counts a gap that is cut between two parts once` |
+| UT-56 | FR-11 | Low | The service answers with a next part that does not advance | Stops with an error instead of asking forever | `stops when the history does not continue` |
 
 ## Integration scenarios
 
@@ -153,6 +156,8 @@ Simulated exchanges follow the feed behaviour measured in the analysis and can b
 | IT-29 | FR-10 | High | The database connection holding the recording lock breaks | Recording continues without loss | `recording_survives_a_broken_lock_connection` |
 | IT-30 | FR-10 | High | An exchange dates a trade 1970 | It is rejected, and recording continues | `a_trade_with_an_absurd_date_does_not_block_recording` |
 | IT-34 | AC-14, FR-11 | Medium | Recording is interrupted, and a period ends or starts in the future | Missing time ends now; the future is empty, not a gap | `a_future_period_is_empty_and_never_a_gap` |
+| IT-38 | AC-11, FR-04, FR-11 | High | The price is recorded, but recording of its USDT/IDR rate is interrupted | The converted period has no value there and says why, like a single lookup | `an_interrupted_rate_is_not_used_in_a_converted_period` |
+| IT-39 | AC-14, FR-11 | High | A period with 1,200 gaps | No gap is left out; the last ones are joined | `more_gaps_than_fit_in_an_answer_are_joined_not_dropped` |
 
 ### Finding causes
 

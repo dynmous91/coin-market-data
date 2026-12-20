@@ -158,6 +158,14 @@ Added with the logs and request numbers:
 | A feed confirms its prices again whenever the market has marked them stale | After a pause of about 7 s an exchange could stay unavailable although it had recovered |
 | Logging never waits for its reader | A paused terminal used to stop the whole service, live prices included |
 
+Added after comparing the history with the design again:
+
+| Decision | Reason |
+| --- | --- |
+| Converted history has no value while recording of its USDT/IDR rate is interrupted | The chart used to convert with the last rate, although a single lookup called the same rate uncertain |
+| More than 1,000 gaps in one answer are joined into the last one | They used to be left out, so prices seemed complete where they were not |
+| The page reads a history to its end and joins gaps that were cut between two answers | It used to stop after four answers, about 11 years of days, and could count one gap twice |
+
 `/ops/status` shows each copy's recording role: `recording`, `standby`, or `waiting` when undecided.
 
 ## Results
@@ -181,7 +189,7 @@ Measured on 2026-12-19 on one development Mac. "Simulated" means local stand-ins
 
 The 1,000-viewer test sent 8,425 trades a second, five times the busiest second in our recorded history. 25 viewers read slowly and 25 stopped reading; the stalled ones were disconnected as intended. Viewers and service ran on the same Mac, so internet delay is not included. See the [full report](docs/load-test/report.html). That run used the version before the backend review; a 2½-minute run after it passed the same checks with the same delivery time.
 
-Automated tests: 119 scenarios (53 unit, 37 integration, 29 browser), all passing on 2026-12-19 after logs and request numbers were added. A 2-minute capacity test passed too; the 30-minute and overload tests were not repeated. See the [test report](docs/TEST-REPORT.md). The page was checked in a browser at desktop and phone widths, in light and dark, with the keyboard for the history window, and through a real disconnection.
+Automated tests: 124 scenarios (56 unit, 39 integration, 29 browser), all passing on 2026-12-20. Before that day's history fixes, a 2-minute capacity test passed too; the 30-minute and overload tests were not repeated. See the [test report](docs/TEST-REPORT.md). The page was checked in a browser at desktop and phone widths, in light and dark, with the keyboard for the history window, and through a real disconnection.
 
 **Outgoing data is higher than designed.** Updates average 1.2 KB, not 450 bytes. At the observed 1.8 updates a second, 1,000 permanently connected viewers would use about 5.5 TB a month instead of 2.3 TB, before compression. Budget for this, or compress the stream at the proxy.
 

@@ -1486,7 +1486,7 @@
             "items": {
               "$ref": "#/components/schemas/RecordingGap"
             },
-            "description": "Times that were not fully recorded, limited to the period these points cover."
+            "description": "Times that were not fully recorded, limited to the period these points cover. If there are\nmore than 1,000, the last ones are joined, so that none is left out."
           },
           "interval": {
             "$ref": "#/components/schemas/Interval"

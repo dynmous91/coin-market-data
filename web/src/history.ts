@@ -5,8 +5,6 @@ import type { Gap, Period, Point, PriceAt, Quote } from './types';
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
-/** Enough for three years of days or a day of minutes. */
-const MAX_PAGES = 4;
 
 const ranges = [
   { label: '1 jam', span: HOUR },
@@ -63,6 +61,26 @@ function explain(error: unknown): string {
 /** Finest detail that keeps the number of points readable. */
 export function intervalFor(span: number): '1m' | '1h' | '1d' {
   return span <= DAY * 1.1 ? '1m' : span <= DAY * 40 ? '1h' : '1d';
+}
+
+/** Reads a period to its end. The service sends it in parts, cut wherever a part is full. */
+export async function readAll(from: number, readPart: (from: number) => Promise<Period>): Promise<Pick<Period, 'points' | 'gaps' | 'currency'>> {
+  const points: Point[] = [];
+  const gaps: Gap[] = [];
+  for (let start = from; ; ) {
+    const part = await readPart(start);
+    points.push(...part.points);
+    for (const gap of part.gaps) {
+      // A gap that was cut in two is still one gap.
+      const cut = Date.parse(gap.from) === start && gaps.find((g) => Date.parse(g.to) === start && g.state === gap.state);
+      if (cut) cut.to = gap.to;
+      else gaps.push({ ...gap });
+    }
+    if (!part.nextFrom) return { points, gaps, currency: part.currency };
+    const next = Date.parse(part.nextFrom);
+    if (!(next > start)) throw new Error('The history does not continue');
+    start = next;
+  }
 }
 
 export class HistoryDialog {
@@ -158,17 +176,7 @@ export class HistoryDialog {
       }
       const from = Math.max(to - this.range.span, this.recordingStartedAt);
       const interval = intervalFor(to - from);
-      const points: Point[] = [];
-      const gaps: Gap[] = [];
-      let currency = quote.quote;
-      let next: number | null = from;
-      for (let page = 0; next !== null && page < MAX_PAGES; page++) {
-        const body: Period = await this.fetchPage(quote, next, to, interval, loading.signal);
-        points.push(...body.points);
-        gaps.push(...body.gaps);
-        currency = body.currency;
-        next = body.nextFrom ? Date.parse(body.nextFrom) : null;
-      }
+      const { points, gaps, currency } = await readAll(from, (start) => this.fetchPage(quote, start, to, interval, loading.signal));
       this.render(quote, points, gaps, from, to, currency);
     } catch (error) {
       if (loading.signal.aborted) return;

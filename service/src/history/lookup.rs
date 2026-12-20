@@ -15,6 +15,7 @@ use crate::{
 };
 
 pub const MAX_POINTS: i64 = 1000;
+const MAX_GAPS: i64 = 1000;
 /// Normal time for a trade to reach the database.
 const USUAL_DELAY: TimeDelta = TimeDelta::seconds(15);
 
@@ -141,7 +142,8 @@ pub struct Period {
     /// carried forward, but never across a gap.
     #[schema(max_items = 1000)]
     pub points: Vec<Point>,
-    /// Times that were not fully recorded, limited to the period these points cover.
+    /// Times that were not fully recorded, limited to the period these points cover. If there are
+    /// more than 1,000, the last ones are joined, so that none is left out.
     pub gaps: Vec<GapView>,
     /// When not null, there are more points: repeat the request with this as `from`.
     #[schema(required)]
@@ -261,6 +263,25 @@ impl Found {
             Detail::Second => self.at + SECOND,
             Detail::Minute => self.at + MINUTE,
         }
+    }
+}
+
+impl Coverage {
+    /// The part of a period that is still being missed. It has no row yet because its end is
+    /// unknown. The future is not missing, so a period that starts after `now` has none.
+    fn interruption(
+        self,
+        from: DateTime<Utc>,
+        to: DateTime<Utc>,
+        now: DateTime<Utc>,
+    ) -> Option<GapView> {
+        let (from, to) = (self.through.max(from), to.min(now));
+        (now - self.through >= USUAL_DELAY && to > from).then_some(GapView {
+            from,
+            to,
+            state: GapState::Open,
+            detail: None,
+        })
     }
 }
 
@@ -550,17 +571,7 @@ impl History {
         let mut gaps = self
             .gaps(tx, q.id, from, end, interval == Interval::Second)
             .await?;
-        // A period still being missed has no row yet because its end is unknown.
-        // The future is not missing, so a period that starts after `now` has none.
-        let unrecorded = cover.through.max(from);
-        if now - cover.through >= USUAL_DELAY && end > unrecorded {
-            gaps.push(GapView {
-                from: unrecorded,
-                to: end,
-                state: GapState::Open,
-                detail: None,
-            });
-        }
+        gaps.extend(cover.interruption(from, end, now));
 
         let convert = query.in_idr && q.quote != IDR;
         let points = if convert {
@@ -631,18 +642,26 @@ impl History {
         to: DateTime<Utc>,
         include_minute_repairs: bool,
     ) -> Result<Vec<GapView>, HistoryError> {
+        // Gaps that do not fit are joined into the last one: too much is then marked as missing,
+        // but never too little. Its state is the least complete, which is the first by name.
         Ok(sqlx::query_as(
-            "SELECT greatest(started_at, $2) AS started_at, least(ended_at, $3) AS ended_at,
-                    state, repaired_detail
-             FROM recording_gap
-             WHERE quotation_id = $1 AND started_at < $3 AND ended_at > $2
-               AND (state <> 'repaired' OR ($4 AND repaired_detail = 'minute'))
-             ORDER BY recording_gap.started_at LIMIT 1000",
+            "WITH gap AS (
+                 SELECT greatest(started_at, $2) AS started_at, least(ended_at, $3) AS ended_at,
+                        state, repaired_detail,
+                        least(row_number() OVER (ORDER BY started_at, id), $5) AS place
+                 FROM recording_gap
+                 WHERE quotation_id = $1 AND started_at < $3 AND ended_at > $2
+                   AND (state <> 'repaired' OR ($4 AND repaired_detail = 'minute')))
+             SELECT min(started_at) AS started_at, max(ended_at) AS ended_at, min(state) AS state,
+                    CASE WHEN count(*) = count(repaired_detail) THEN min(repaired_detail) END
+                        AS repaired_detail
+             FROM gap GROUP BY place ORDER BY place",
         )
         .bind(quotation)
         .bind(from)
         .bind(to)
         .bind(include_minute_repairs)
+        .bind(MAX_GAPS)
         .fetch_all(&mut **tx)
         .await?)
     }
@@ -666,9 +685,16 @@ impl History {
         };
         let gaps = match (q.rate, moments.first(), moments.last()) {
             (Some(rate), Some(first), Some(last)) => {
-                let from = *first - self.max_rate_age;
-                self.gaps(tx, self.check(rate).id, from, *last + SECOND, false)
-                    .await?
+                let rate = self.check(rate).id;
+                let (from, to) = (*first - self.max_rate_age, *last + SECOND);
+                let mut gaps = self.gaps(tx, rate, from, to, false).await?;
+                match self.coverage(tx, rate).await {
+                    Ok(cover) => gaps.extend(cover.interruption(from, to, now)),
+                    // Then there are no rates either.
+                    Err(HistoryError::BeforeRecording(_)) => {}
+                    Err(error) => return Err(error),
+                }
+                gaps
             }
             _ => Vec::new(),
         };

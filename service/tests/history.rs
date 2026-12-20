@@ -804,3 +804,82 @@ async fn hour_and_day_summaries_match_their_seconds(pool: PgPool) {
     );
     assert_eq!(bars(Interval::Second, 3600, 7199).await.len(), 2);
 }
+
+/// The price pair is recorded normally; only its rate stopped. A converted chart must be as
+/// careful as a single lookup.
+#[sqlx::test]
+async fn an_interrupted_rate_is_not_used_in_a_converted_period(pool: PgPool) {
+    let (store, history, catalog) = history(&pool).await;
+    let q = catalog.find("binance", "BTC/USDT").unwrap();
+    let t = this_month;
+    store
+        .apply(vec![
+            resumed(BINANCE_BTCUSDT, t(0)),
+            resumed(BINANCE_USDTIDR, t(0)),
+            price(BINANCE_USDTIDR, t(5), "18470", 1),
+            price(BINANCE_BTCUSDT, t(10), "47185.94", 5),
+            price(BINANCE_BTCUSDT, t(100), "47100", 5),
+            through(BINANCE_USDTIDR, t(50)),
+            through(BINANCE_BTCUSDT, t(200)),
+        ])
+        .await
+        .unwrap();
+    let ask = async |now| {
+        let query = PeriodQuery {
+            from: t(0),
+            to: t(150),
+            interval: Interval::Second,
+            in_idr: true,
+        };
+        let period = history.period(q, query, now).await.unwrap();
+        serde_json::to_value(period).unwrap()["points"].clone()
+    };
+
+    let points = ask(t(200)).await;
+    assert_eq!(points[0]["close"], "871524312");
+    assert_eq!(points[1]["close"], Value::Null);
+    assert_eq!(points[1]["reason"], "rate_uncertain");
+    let single = history.price_at(q, t(100), t(200)).await.unwrap();
+    assert_eq!(single.idr.reason, Some(RateIssue::RateUncertain));
+
+    // A few seconds behind is normal, so the newest point keeps its value.
+    assert_eq!(ask(t(60)).await[1]["close"], "869937000");
+}
+
+#[sqlx::test]
+async fn more_gaps_than_fit_in_an_answer_are_joined_not_dropped(pool: PgPool) {
+    let (store, history, catalog) = history(&pool).await;
+    let q = catalog.find("indodax", "BTC/IDR").unwrap();
+    let t = this_month;
+    let mut entries = vec![
+        resumed(INDODAX_BTCIDR, t(0)),
+        price(INDODAX_BTCIDR, t(1), "871000000", 1),
+    ];
+    let starts = (0..1200).map(|i| 10 + i * 10);
+    entries.extend(starts.clone().map(|s| Entry::Gap {
+        quotation: INDODAX_BTCIDR,
+        from: t(s),
+        to: t(s + 2),
+        reason: "test".into(),
+    }));
+    entries.push(through(INDODAX_BTCIDR, t(20_000)));
+    store.apply(entries).await.unwrap();
+
+    let query = PeriodQuery {
+        from: t(0),
+        to: t(15_000),
+        interval: Interval::Minute,
+        in_idr: false,
+    };
+    let gaps = history.period(q, query, t(20_000)).await.unwrap().gaps;
+    assert_eq!(gaps.len(), 1000);
+    for start in starts {
+        assert!(
+            gaps.iter()
+                .any(|g| g.from <= t(start) && g.to >= t(start + 2)),
+            "the gap at {start} is missing"
+        );
+    }
+    assert_eq!(gaps[998].to, t(9_992));
+    assert_eq!(gaps[999].to, t(12_002));
+}

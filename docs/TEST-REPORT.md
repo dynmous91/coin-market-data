@@ -1,5 +1,15 @@
 # Market Data: Test Report
 
+## Honest price history — 2026-12-20
+
+Full run with `npm test`: **124 of 124 scenarios pass** (56 unit, 39 integration, 29 browser). The load, overload and 72-hour tests were not run.
+
+| Defect | Severity | Fixed and covered by |
+| --- | --- | --- |
+| D-3: converted history used the last USDT/IDR rate after recording of that rate had stopped | High | IT-38, which fails without the fix |
+| D-4: gaps beyond 1,000 in one answer were left out without notice | High | IT-39, which fails without the fix |
+| D-5: the page stopped reading a long history after four answers (QA-06, below), and could count a gap twice when it was cut between two answers | Medium | UT-54 to UT-56 |
+
 ## Logs, request numbers and a stuck exchange — 2026-12-19
 
 Full run with `npm test`: **119 of 119 scenarios pass** (53 unit, 37 integration, 29 browser).

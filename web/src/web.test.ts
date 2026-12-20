@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ticks, toSegments } from './chart';
 import { exchangeName, formatAge, formatDateTime, formatPrice, formatTime } from './format';
-import { intervalFor } from './history';
+import { intervalFor, readAll } from './history';
 import { followMarket } from './stream';
 import { ServerClock } from './clock';
-import type { Point } from './types';
+import type { Gap, Period, Point } from './types';
 
 describe('format', () => {
   it('keeps every digit of a price', () => {
@@ -66,6 +66,38 @@ describe('chart', () => {
   it('chooses detail by period length', () => {
     const day = 86_400_000;
     expect([day, 30 * day, 365 * day].map(intervalFor)).toEqual(['1m', '1h', '1d']);
+  });
+});
+
+describe('long history', () => {
+  const iso = (second: number) => new Date(second * 1000).toISOString();
+  const part = (points: Point[], gaps: Gap[], next: number | null): Period => ({
+    currency: 'IDR',
+    recordingStartedAt: iso(0),
+    points,
+    gaps,
+    nextFrom: next === null ? null : iso(next),
+  });
+
+  it('reads every part of a long period', async () => {
+    const asked: number[] = [];
+    const all = await readAll(0, async (from) => {
+      asked.push(from / 1000);
+      const n = from / 1000;
+      return part([point(n)], [], n < 9 ? n + 1 : null);
+    });
+    expect(asked).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    expect(all.points.map((p) => p.at)).toEqual(asked.map(iso));
+  });
+
+  it('counts a gap that is cut between two parts once', async () => {
+    const parts = [part([point(0)], [gap(10, 20), gap(50, 60)], 60), part([point(90)], [gap(60, 80), gap(85, 88)], null)];
+    const all = await readAll(0, async () => parts.shift()!);
+    expect(all.gaps).toEqual([gap(10, 20), gap(50, 80), gap(85, 88)]);
+  });
+
+  it('stops when the history does not continue', async () => {
+    await expect(readAll(0, async () => part([], [], 0))).rejects.toThrow();
   });
 });
 
