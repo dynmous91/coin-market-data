@@ -44,7 +44,7 @@ async function requireDatabase() {
     socket.on('error', () => resolve(false));
   });
   if (!reachable) {
-    console.error('The test database is not running. Start it with: docker compose up -d --wait');
+    console.error('The test database is not running. Start it in ../deployments-experiments with: docker compose up -d --wait');
     process.exit(2);
   }
 }

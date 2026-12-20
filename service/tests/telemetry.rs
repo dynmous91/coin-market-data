@@ -12,7 +12,7 @@ use std::{
 use market_data::{
     app::{App, Databases},
     ops,
-    telemetry::{LogFormat, subscriber},
+    telemetry::{LogFormat, identity, output, subscriber},
 };
 use metrics_exporter_prometheus::PrometheusHandle;
 use serde_json::Value;
@@ -46,7 +46,15 @@ impl Log {
         let text = self.text();
         let lines = text.lines().map(|line| {
             let event: Value = serde_json::from_str(line).unwrap();
-            for field in ["timestamp", "level", "message"] {
+            for field in [
+                "timestamp",
+                "level",
+                "message",
+                "service.name",
+                "service.version",
+                "service.instance.id",
+                "deployment.environment.name",
+            ] {
                 assert!(event[field].is_string(), "{field} is missing: {line}");
             }
             event
@@ -62,8 +70,8 @@ fn start_telemetry() -> (Log, PrometheusHandle) {
             let log = Log::default();
             let writer = log.clone();
             let filter = EnvFilter::new("info,market_data::live=debug");
-            let output = subscriber(LogFormat::Json, filter, move || writer.clone());
-            tracing::subscriber::set_global_default(output).unwrap();
+            let output = output(LogFormat::Json, move || writer.clone());
+            tracing::subscriber::set_global_default(subscriber(filter, vec![output])).unwrap();
             (log, ops::install_metrics().unwrap())
         })
         .clone()
@@ -125,6 +133,11 @@ async fn a_request_number_leads_to_the_cause_of_a_failure() {
     ] {
         assert!(measured.contains(line), "{line} is not in\n{measured}");
     }
+    let build = format!(
+        r#"service_build_info{{version="{}",revision=""#,
+        identity().version
+    );
+    assert!(measured.contains(&build), "{build} is not in\n{measured}");
     for line in measured.lines() {
         if let Some(name) = line
             .strip_prefix("# TYPE ")

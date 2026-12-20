@@ -26,7 +26,7 @@ One Rust service keeps a connection to each exchange, holds the latest state in 
 
 ## Demo
 
-Run `sh scripts/dev.sh` and open <http://127.0.0.1:8080>. The page uses real exchange data. Its text is in Indonesian and its times are in WIB.
+Run `sh market-data/scripts/dev.sh` in `../deployments-experiments` and open <http://127.0.0.1:8080>. The page uses real exchange data. Its text is in Indonesian and its times are in WIB.
 
 ## Product features
 
@@ -92,7 +92,7 @@ Public, port 8080:
 
 Private, port 9090, and never to be exposed publicly: `/livez`, `/readyz`, `/metrics`, `/ops/status`.
 
-Every public answer carries an `X-Request-Id`. To find out what happened to a request, an exchange or a recording gap, see [operations](docs/OPERATIONS.md).
+Every public answer carries an `X-Request-Id`. To find out what happened to a request, an exchange or a recording gap, see `deployments-experiments/market-data/docs/OPERATIONS.md`.
 
 **API reference:** with the service running, open <http://127.0.0.1:9090/docs>. It explains every request, answer, error and stream event, with examples and the requirements behind them. The same contract is in [docs/openapi.json](docs/openapi.json) (OpenAPI 3.1), for tools and client generators.
 
@@ -196,9 +196,9 @@ Automated tests: 124 scenarios (56 unit, 39 integration, 29 browser), all passin
 ### Not done yet
 
 - A 72-hour run.
-- Backup and restore (AC-16).
+- Backups in another place, encrypted, and with at most 5 minutes of loss (AC-16). Local backups and their restore test exist.
 - A server to deploy to, and the HTTPS proxy in front of the service.
-- Somewhere to send alerts. They are shown in Grafana, but nobody is notified.
+- Someone on call, and an address to send alerts to. They are shown in Grafana, but nobody is notified.
 - The delivery pipeline has not run on GitHub yet; its steps were run locally.
 - Screen reader testing. Automatic accessibility checks and keyboard use are covered.
 - Legal confirmation that exchange data may be stored and shown publicly. Get this before a public launch.
@@ -219,16 +219,11 @@ service/
   tests/                whole-service tests with simulated exchanges, and the load test
 web/src/                market and history page
 qa/                     browser tests, and the command that runs and reports every level
-docs/                   analysis, design, operations, API contract, test scenarios and test report
-db/, compose.yaml       local PostgreSQL, container and monitoring
-Dockerfile              production image: the service and the page
-monitoring/             Prometheus settings, alerts with tests, Grafana dashboard
-.github/workflows/      checks on every change, and publishing of releases
-scripts/dev.sh          starts everything locally
-scripts/stop.sh         stops a running copy
-scripts/deploy.sh       runs the production image, with rollback
-scripts/monitoring.sh   starts Prometheus and Grafana
+docs/                   analysis, design, API contract, test scenarios and test report
+.github/workflows/      checks of the code on every change
 ```
+
+Everything that runs, deploys, measures and saves the service is in `deployments-experiments/market-data`, beside this folder.
 
 ## Getting started
 
@@ -246,7 +241,7 @@ cd web && npm ci && npm run build
 
 ### Environment variables
 
-`scripts/dev.sh` copies [.env.example](.env.example) to `.env` on first use.
+They are set in `deployments-experiments/market-data/.env`. `scripts/dev.sh` there copies it from `.env.example` on first use.
 
 | Variable | Purpose | If unset |
 | --- | --- | --- |
@@ -255,39 +250,19 @@ cd web && npm ci && npm run build
 | `MIGRATION_DATABASE_URL` | Schema changes by the `migrate` command | `migrate` fails |
 | `DATABASE_URL` | Tests only | History tests fail |
 | `LOG_FORMAT` | `text` or `json` | `text` |
-| `RUST_LOG` | How much is logged; see [operations](docs/OPERATIONS.md#reading-the-log) | `info` |
+| `LOG_DIR` | Folder for JSON log files, one a day | No files; the scripts and the image set it |
+| `DEPLOYMENT_ENVIRONMENT` | Name shown in logs, dashboards and alerts | `local` with the scripts |
+| `RUST_LOG` | How much is logged; see `deployments-experiments/market-data/docs/OPERATIONS.md` | `info` |
 
 ### Running
 
-Start the database and the service from the project folder:
+Start the database and the service:
 
 ```bash
-sh scripts/dev.sh
+cd ../deployments-experiments && sh market-data/scripts/dev.sh
 ```
 
-If a copy is already running, it is stopped first, so the ports are free. A different program on those ports is named and left alone.
-
-Stop the service with Ctrl+C, or with `sh scripts/stop.sh` if it runs elsewhere. The database keeps running; `docker compose stop` stops it and keeps the history.
-
-### Monitoring
-
-Start Prometheus and Grafana beside a running service, then open <http://127.0.0.1:3001>. No sign-in is needed to look:
-
-```bash
-sh scripts/monitoring.sh
-```
-
-`sh scripts/monitoring.sh stop` stops them and keeps the measurements for 30 days or 1 GB. [Operations](docs/OPERATIONS.md#dashboard) explains the dashboard and what to do about each alert.
-
-### Deploying
-
-Build the production image and run it here in place of `scripts/dev.sh`:
-
-```bash
-sh scripts/deploy.sh
-```
-
-It returns to the previous version if the new one does not become ready. [Operations](docs/OPERATIONS.md#releasing) covers rollback and releases.
+The [README there](../deployments-experiments/market-data/README.md) also covers stopping, monitoring, deploying and backups.
 
 ### Testing
 
@@ -296,7 +271,7 @@ It returns to the previous version if the new one does not become ready. [Operat
 Tests use simulated exchanges and temporary databases, so they never touch recorded prices and can run while the service is running. Start the database first:
 
 ```bash
-docker compose up -d --wait
+cd ../deployments-experiments && docker compose up -d --wait
 ```
 
 The test tools need Node.js 22.18 or newer. With nvm, run `nvm use` in `qa` first, in the same terminal.
@@ -340,7 +315,7 @@ Choose, run and watch browser tests at <http://127.0.0.1:18183>. Stop it with Ct
 cd qa && npm run ui
 ```
 
-To run one level only, use `npm test` in `web`, or `cargo test` in `service` with `DATABASE_URL` from [.env.example](.env.example).
+To run one level only, use `npm test` in `web`, or `cargo test` in `service` with `DATABASE_URL` from `deployments-experiments/market-data/.env.example`.
 
 The 1,000-viewer capacity test takes 30 minutes; set `LOAD_MINUTES` for a shorter smoke run (not acceptance evidence). It writes a live report to `service/target/load-test/report.html`. The main Allure report imports the completed capacity artifact as PT-01 (a 30-minute result takes priority over shorter smoke evidence). Refresh with `cd qa && npm run report` after completion:
 
@@ -374,7 +349,7 @@ Main report: `qa/report/index.html`, Performance & stress tests tab. The standal
 The Business Requirements & Acceptance Criteria view links E2E-24 to FR-06 (freshness) and FR-11 (history). The shared server clock uses monotonic elapsed time, and the regression covers a device starting two hours slow then jumping forward. UT-51 verifies the clock in isolation. To rebuild and retest only the affected frontend unit suite and E2E-24, then publish actual outcomes without discarding other suites:
 
 ```bash
-docker compose up -d --wait
+(cd ../deployments-experiments && docker compose up -d --wait)
 cd qa && npm run retest:clock
 npm run report
 ```

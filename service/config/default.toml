@@ -1,5 +1,5 @@
 # Addresses, pairs, liquidity groups and time limits. Database addresses are
-# secrets and come from the environment; see ../.env.example.
+# secrets and come from the environment; see deployments-experiments/market-data/.env.example.
 
 [server]
 public_addr = "127.0.0.1:8080"

@@ -12,7 +12,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use chrono::{DateTime, Utc};
-use metrics::{describe_counter, describe_gauge, describe_histogram};
+use metrics::{counter, describe_counter, describe_gauge, describe_histogram, gauge};
 use metrics_exporter_prometheus::{Matcher, PrometheusBuilder, PrometheusHandle};
 use serde::Serialize;
 use utoipa::ToSchema;
@@ -23,6 +23,7 @@ use crate::{
     history::{CurrentRole, Queue, Role},
     live::StreamLimits,
     market::{Disruption, ExchangeHealth, Market, Reason, Status},
+    telemetry::identity,
 };
 
 pub const OPERATIONS: &str = "Operations";
@@ -49,12 +50,25 @@ pub fn install_metrics() -> anyhow::Result<PrometheusHandle> {
         .set_buckets_for_metric(Matcher::Suffix("_bytes".into()), SIZES)?
         .install_recorder()?;
     describe_metrics();
+    let identity = identity();
+    gauge!("service_build_info",
+        "version" => identity.version,
+        "revision" => identity.revision.as_str(),
+        "environment" => identity.environment.as_str(),
+        "service_instance" => identity.instance.as_str(),
+    )
+    .set(1.0);
+    gauge!("service_start_time_seconds").set(Utc::now().timestamp() as f64);
     Ok(handle)
 }
 
 /// `/metrics` carries these explanations, so they cannot get lost.
 fn describe_metrics() {
     for (name, meaning) in [
+        (
+            "process_cpu_seconds_total",
+            "Processor time used by this copy",
+        ),
         (
             "disruptions_total",
             "Interruptions of an exchange, by first cause",
@@ -150,6 +164,9 @@ fn describe_metrics() {
             "quotation_trade_age_seconds",
             "Time since the last trade; high in a quiet market",
         ),
+        ("process_resident_memory_bytes", "Memory used by this copy"),
+        ("process_open_fds", "Open files and connections"),
+        ("process_max_fds", "Most files and connections allowed"),
         ("recorder_active", "1 if this copy of the service records"),
         (
             "recorder_queue_bytes",
@@ -161,6 +178,11 @@ fn describe_metrics() {
         ),
         ("recording_delay_seconds", "How far the history is behind"),
         ("recording_open_gaps", "Gaps waiting for repair"),
+        (
+            "service_build_info",
+            "Always 1; the labels say which copy, version and commit is running, and where",
+        ),
+        ("service_start_time_seconds", "When this copy started"),
         ("viewers_connected", "Open streams"),
     ] {
         describe_gauge!(name, meaning);
@@ -183,6 +205,28 @@ fn describe_metrics() {
         ("update_bytes", "Size of an update"),
     ] {
         describe_histogram!(name, meaning);
+    }
+}
+
+/// Under the names that Prometheus's own client libraries use. What the system does not tell is
+/// left out.
+fn measure_process() {
+    let process = metrics_process::collector::collect();
+    if let Some(seconds) = process.cpu_seconds_total {
+        // Whole seconds: a counter here cannot hold fractions.
+        counter!("process_cpu_seconds_total").absolute(seconds as u64);
+    }
+    for (name, value) in [
+        (
+            "process_resident_memory_bytes",
+            process.resident_memory_bytes,
+        ),
+        ("process_open_fds", process.open_fds),
+        ("process_max_fds", process.max_fds),
+    ] {
+        if let Some(value) = value {
+            gauge!(name).set(value as f64);
+        }
     }
 }
 
@@ -236,6 +280,7 @@ async fn readyz(State(state): State<OpsState>) -> Response {
 #[utoipa::path(get, path = "/metrics", tag = OPERATIONS,
     responses((status = 200, description = "Prometheus text format.", body = String)))]
 async fn metrics(State(state): State<OpsState>) -> Response {
+    measure_process();
     let text = state.metrics.map(|m| m.render()).unwrap_or_default();
     ([(header::CONTENT_TYPE, "text/plain; version=0.0.4")], text).into_response()
 }

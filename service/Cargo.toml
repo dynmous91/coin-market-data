@@ -11,6 +11,7 @@ chrono = { version = "0.4.46", features = ["serde"] }
 futures-util = "0.3.34"
 metrics = "0.25.1"
 metrics-exporter-prometheus = { version = "0.19.0", default-features = false }
+metrics-process = { version = "2.4.3", default-features = false }
 rand = "0.10.5"
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "gzip", "query", "rustls-no-provider"] }
 rust_decimal = { version = "1.43.0", features = ["serde-str"] }

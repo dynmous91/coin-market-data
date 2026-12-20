@@ -30,7 +30,7 @@ use crate::{
     live::{self, ApiState, Peer, Publisher, SlowViewerListener, StreamLimits},
     market::{Catalog, Market},
     ops::{self, OpsState},
-    telemetry::millis,
+    telemetry::{identity, millis},
 };
 
 const SHUTDOWN_LIMIT: Duration = Duration::from_secs(8);
@@ -223,7 +223,8 @@ impl App {
         ready.store(true, Ordering::Relaxed);
         tracing::info!(
             event = "service.started",
-            version = env!("CARGO_PKG_VERSION"),
+            version = identity().version,
+            revision = identity().revision,
             pid = std::process::id(),
             %public_addr,
             %private_addr,
