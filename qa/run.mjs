@@ -81,7 +81,16 @@ function browserResults(file) {
   return JSON.parse(readFileSync(file, 'utf8')).suites.flatMap(specs).map((s) => ({
     test: s.title.split(' | ')[1],
     status: s.tests.every((t) => t.status === 'expected') ? 'passed' : s.tests.some((t) => t.status === 'skipped') ? 'skipped' : 'failed',
+    printed: s.tests.flatMap((t) => t.results.flatMap((r) => r.errors.map((e) => e.message))).join('\n') || undefined,
   }));
+}
+
+/** On GitHub, shows a failed test on the page of the run, where the log need not be opened. */
+function announce(name, details = 'No details') {
+  if (!process.env.GITHUB_ACTIONS) return;
+  const plain = details.replace(/\x1b\[[0-9;]*m/g, '').slice(0, 3000);
+  const escape = (text) => text.replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A');
+  console.log(`::error title=${escape(name).replaceAll(':', '%3A').replaceAll(',', '%2C')}::${escape(plain)}`);
 }
 
 /** Adds a unit or integration result to the report, described by its scenario. */
@@ -145,6 +154,7 @@ const collect = (list, inReport) => {
     if (!scenario) unplanned.push(result.test);
     else {
       results.set(scenario.id, result.status);
+      if (result.status === 'failed') announce(`${scenario.id} ${scenario.name}`, result.printed);
       if (!inReport) describe(scenario, result, startedAt.getTime());
     }
   }
@@ -170,6 +180,7 @@ for (const [c, ids] of [...coverage].sort(([a], [b]) => a.localeCompare(b, 'en',
   const bad = ids.filter((id) => results.get(id) !== 'passed');
   console.log(`${c.padEnd(14)}${String(ids.length - bad.length).padEnd(8)}${bad.join(', ') || '-'}`);
 }
+if (missing.length) announce('Scenarios that did not run', missing.join(', '));
 if (missing.length) console.log(`\nScenarios that did not run: ${missing.join(', ')}`);
 if (unplanned.length) console.log(`\nTests without a scenario: ${unplanned.join(', ')}`);
 writeFileSync(path('results/summary.json'), JSON.stringify({ startedAt, finishedAt: new Date(), results: Object.fromEntries(results), missing, unplanned }, null, 2));
